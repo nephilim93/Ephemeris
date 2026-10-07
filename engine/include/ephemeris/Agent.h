@@ -1,17 +1,19 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include "ephemeris/Scale.h"
 
 // ---------------------------------------------------------------------------
-// EPHEMERIS engine — agents with chord identity.
+// EPHEMERIS engine — agents with chord identity, overlap, and velocity LFO.
 //
-// An agent may hold a CHORD: a scale degree (0..6) whose diatonic triad
-// (or 7th) becomes the agent's entire pitch material. Range spreads the
-// chord tones over octaves; Inversion rotates the lowest tone upward;
-// relationships still steer, but every target is snapped to a chord tone.
-// chordDegree = -1 means "Off": free scale degrees as before.
+// Overlap: each note holds past its gate by 'overlap' x one grid step, so
+// consecutive notes pile up. Gate 100% + overlap 100% = two steps of ring.
+// Drones and moving textures live here.
+//
+// Velocity LFO: tempo-synced sine on velocity, phase derived from ppq so it
+// is deterministic and loop-safe. Depth 0 = off.
 // ---------------------------------------------------------------------------
 
 namespace ephemeris
@@ -50,7 +52,7 @@ struct GlobalMusic
 {
     Scale::Type scaleType    = Scale::Type::PentatonicMajor;
     int         rootNote     = 0;
-    int         pinnedDegree = -1;
+    int         pinnedDegree = -1;   // engine-level debug hook; no longer in UI
 };
 
 enum class RelMode : uint8_t { Free = 0, Follow, Contrary, Shadow };
@@ -68,10 +70,14 @@ struct AgentParams
     int    channel      = 1;
     float  polyphony    = 0.0f;
 
-    // Chord identity
-    int    chordDegree  = -1;      // -1 Off, else scale degree 0..6
-    int    inversion    = 0;       // 0 root, 1 first, 2 second
-    bool   seventh      = false;   // 4-note chord
+    float  overlap      = 0.0f;    // 0..1 : previous notes hold this fraction of a step
+
+    float  lfoDepth     = 0.0f;    // 0..1 : velocity swing (+/- depth * 64)
+    double lfoPeriodPpq = 4.0;     // LFO period in quarter notes (4 = one 4/4 bar)
+
+    int    chordDegree  = -1;
+    int    inversion    = 0;
+    bool   seventh      = false;
 
     RelMode relMode      = RelMode::Free;
     float   relIntensity = 0.6f;
@@ -79,7 +85,6 @@ struct AgentParams
     int     relSource    = 0;
 };
 
-// A chord expressed in scale degrees, ready to spread across octaves.
 struct ChordTones
 {
     std::array<int, 4> tones {};
@@ -100,6 +105,10 @@ public:
 
     int lastDegree() const { return lastPlayedDegree; }
 
+    // Telemetry for UIs / LEDs: increments on every note-on. Plain counter;
+    // the host adapter publishes it atomically.
+    uint32_t noteCount() const { return notesFired; }
+
     int degreeAgo (int stepsAgo) const
     {
         if (stepsAgo < 1)            stepsAgo = 1;
@@ -114,7 +123,16 @@ public:
 
 private:
     static constexpr int historyCapacity = 16;
-    static constexpr int maxVoices       = 2;
+    static constexpr int maxVoices       = 8;
+
+    // A sounding note and when (in samples from the current block start)
+    // it should release. offAt may exceed the block; it is decremented by
+    // numSamples each block.
+    struct Voice
+    {
+        int note  = -1;
+        int offAt = 0;
+    };
 
     uint64_t rngState = 1;
     uint32_t nextRandom();
@@ -124,17 +142,20 @@ private:
                        const Agent* source, const ChordTones* chord);
     int  companionDegree (int degree, const ChordTones* chord);
     void pushHistory (int degree);
-    void releaseActive (EventList& out, uint8_t ch, int sampleOffset);
+
+    void startVoice   (EventList& out, uint8_t ch, int note, int vel,
+                       int offset, int offAt);
+    void releaseAll   (EventList& out, uint8_t ch, int offset);
+    void flushDue     (EventList& out, uint8_t ch, int numSamples);
 
     static int snapToChord (int degree, const ChordTones& chord);
 
-    long lastGridIndex       = -1;
-    int  samplesUntilNoteOff = -1;
+    long lastGridIndex = -1;
 
-    std::array<int, maxVoices> activeNotes { -1, -1 };
-    int activeCount = 0;
+    std::array<Voice, maxVoices> voices {};
 
     int lastPlayedDegree = 0;
+    uint32_t notesFired  = 0;
 
     std::array<int, historyCapacity> degreeHistory {};
     int historyWrite = 0;

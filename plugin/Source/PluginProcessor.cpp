@@ -27,12 +27,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout EphemerisProcessor::createLa
                       "Pent Major", "Pent Minor", "Whole Tone" },
         4));
 
-    layout.add (std::make_unique<AudioParameterChoice> (
-        ParameterID { "degree", 1 },
-        "Degree Pin",
-        StringArray { "Random", "0", "1", "2", "3", "4", "5", "6",
-                      "7", "8", "9", "10", "11", "12", "13" },
-        0));
 
     for (const auto& d : kDefaults)
     {
@@ -93,6 +87,26 @@ juce::AudioProcessorValueTreeState::ParameterLayout EphemerisProcessor::createLa
             0.0f,
             AudioParameterFloatAttributes().withLabel ("%")));
 
+        layout.add (std::make_unique<AudioParameterFloat> (
+            ParameterID { prefix + "overlap", 1 },
+            display + " Overlap",
+            NormalisableRange<float> (0.0f, 100.0f, 1.0f),
+            0.0f,
+            AudioParameterFloatAttributes().withLabel ("%")));
+
+        layout.add (std::make_unique<AudioParameterChoice> (
+            ParameterID { prefix + "lforate", 1 },
+            display + " LFO Rate",
+            StringArray { "1/2 bar", "1 bar", "2 bars", "4 bars", "8 bars" },
+            1));
+
+        layout.add (std::make_unique<AudioParameterFloat> (
+            ParameterID { prefix + "lfodepth", 1 },
+            display + " LFO Depth",
+            NormalisableRange<float> (0.0f, 100.0f, 1.0f),
+            0.0f,
+            AudioParameterFloatAttributes().withLabel ("%")));
+
         // Chord degree, ordered around the circle of fifths so adjacent
         // choices are harmonically adjacent.
         layout.add (std::make_unique<AudioParameterChoice> (
@@ -146,7 +160,6 @@ EphemerisProcessor::EphemerisProcessor()
 {
     pRoot   = apvts.getRawParameterValue ("root");
     pScale  = apvts.getRawParameterValue ("scale");
-    pDegree = apvts.getRawParameterValue ("degree");
 
     for (int i = 0; i < numAgents; ++i)
         bindAgent (controls[i], kDefaults[i].prefix);
@@ -163,6 +176,9 @@ void EphemerisProcessor::bindAgent (AgentControls& c, const juce::String& prefix
     c.velocity     = apvts.getRawParameterValue (prefix + "velocity");
     c.velRandom    = apvts.getRawParameterValue (prefix + "velrandom");
     c.poly         = apvts.getRawParameterValue (prefix + "poly");
+    c.overlap      = apvts.getRawParameterValue (prefix + "overlap");
+    c.lfoRate      = apvts.getRawParameterValue (prefix + "lforate");
+    c.lfoDepth     = apvts.getRawParameterValue (prefix + "lfodepth");
     c.chord        = apvts.getRawParameterValue (prefix + "chord");
     c.inversion    = apvts.getRawParameterValue (prefix + "inversion");
     c.seventh      = apvts.getRawParameterValue (prefix + "seventh");
@@ -186,7 +202,12 @@ void EphemerisProcessor::fillParams (ephemeris::AgentParams& p,
     p.baseVelocity = juce::jlimit (1, 127, (int) c.velocity->load());
     p.velRandom    = c.velRandom->load() * 0.01f;
     p.polyphony    = c.poly->load() * 0.01f;
+    p.overlap      = c.overlap->load() * 0.01f;
     p.channel      = channel;
+
+    static const double lfoPeriods[] = { 2.0, 4.0, 8.0, 16.0, 32.0 };   // in quarter notes
+    p.lfoPeriodPpq = lfoPeriods[juce::jlimit (0, 4, (int) c.lfoRate->load())];
+    p.lfoDepth     = c.lfoDepth->load() * 0.01f;
 
     // Choice order: Off, I, V, II, VI, III, VII, IV  ->  degree index
     static const int chordDegreeMap[] = { -1, 0, 4, 1, 5, 2, 6, 3 };
@@ -230,13 +251,15 @@ void EphemerisProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     g.scaleType    = (ephemeris::Scale::Type)
                          juce::jlimit (0, ephemeris::Scale::numTypes - 1,
                                        (int) pScale->load());
-    g.pinnedDegree = ((int) pDegree->load()) - 1;
 
     ephemeris::AgentParams params[numAgents];
     for (int i = 0; i < numAgents; ++i)
         fillParams (params[i], controls[i], i + 1);
 
     ensemble.process (t, g, params, numAgents, events);
+
+    for (int i = 0; i < numAgents; ++i)
+        activity[(size_t) i].store (ensemble.agent (i).noteCount(), std::memory_order_relaxed);
 
     for (int i = 0; i < events.count; ++i)
     {
@@ -261,6 +284,70 @@ void EphemerisProcessor::setStateInformation (const void* data, int sizeInBytes)
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (apvts.state.getType()))
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
+}
+
+// ---------------------------------------------------------------------------
+// Motivus — snapshots live inside the APVTS state tree so they persist with
+// the project and travel with presets.
+// ---------------------------------------------------------------------------
+juce::ValueTree EphemerisProcessor::motivusTree()
+{
+    return apvts.state.getOrCreateChildWithName ("MOTIVUS", nullptr);
+}
+
+juce::ValueTree EphemerisProcessor::slotTree (int slot, bool create)
+{
+    auto m = motivusTree();
+    for (int i = 0; i < m.getNumChildren(); ++i)
+        if ((int) m.getChild (i).getProperty ("slot", -1) == slot)
+            return m.getChild (i);
+
+    if (! create) return {};
+    juce::ValueTree t ("SLOT");
+    t.setProperty ("slot", slot, nullptr);
+    m.addChild (t, -1, nullptr);
+    return t;
+}
+
+void EphemerisProcessor::storeSnapshot (int slot)
+{
+    if (slot < 0 || slot >= numSnapshots) return;
+    auto t = slotTree (slot, true);
+    for (auto* p : getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
+            t.setProperty (rp->paramID, rp->getValue(), nullptr);
+    motivusTree().setProperty ("active", slot, nullptr);
+}
+
+void EphemerisProcessor::recallSnapshot (int slot)
+{
+    auto t = slotTree (slot, false);
+    if (! t.isValid()) return;
+    for (auto* p : getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
+            if (t.hasProperty (rp->paramID))
+                rp->setValueNotifyingHost ((float) t.getProperty (rp->paramID));
+    motivusTree().setProperty ("active", slot, nullptr);
+}
+
+void EphemerisProcessor::clearSnapshot (int slot)
+{
+    auto t = slotTree (slot, false);
+    if (t.isValid()) motivusTree().removeChild (t, nullptr);
+    if (activeSnapshot() == slot) motivusTree().setProperty ("active", -1, nullptr);
+}
+
+bool EphemerisProcessor::hasSnapshot (int slot) const
+{
+    auto m = apvts.state.getChildWithName ("MOTIVUS");
+    for (int i = 0; i < m.getNumChildren(); ++i)
+        if ((int) m.getChild (i).getProperty ("slot", -1) == slot) return true;
+    return false;
+}
+
+int EphemerisProcessor::activeSnapshot() const
+{
+    return (int) apvts.state.getChildWithName ("MOTIVUS").getProperty ("active", -1);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

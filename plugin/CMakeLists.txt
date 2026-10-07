@@ -21,6 +21,8 @@ juce_add_plugin(Ephemeris
 target_sources(Ephemeris PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
+    Source/EphemerisLookAndFeel.cpp
+    Source/OrbitView.cpp
 )
 
 target_compile_features(Ephemeris PRIVATE cxx_std_17)

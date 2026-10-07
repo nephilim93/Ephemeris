@@ -2,27 +2,31 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
+#include "EphemerisLookAndFeel.h"
+#include "OrbitView.h"
+#include "MotivusView.h"
 
 // ---------------------------------------------------------------------------
-// EPHEMERIS editor — first custom UI.
-// Layout: global bar (Root / Scale / Degree Pin) + four agent columns.
-// Every control attaches to APVTS; the UI owns no state of its own.
+// EPHEMERIS editor — the orrery.
+//   top   : OrbitView (sun, orbits, spheres, constellation lines)
+//   bottom: focus band — the focused sphere's controls. One set of widgets,
+//           re-attached to a different agent's parameters on focus change.
 // ---------------------------------------------------------------------------
 
 class EphemerisEditor : public juce::AudioProcessorEditor
 {
 public:
     explicit EphemerisEditor (EphemerisProcessor&);
-    ~EphemerisEditor() override = default;
+    ~EphemerisEditor() override;
 
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
-    using APVTS      = juce::AudioProcessorValueTreeState;
-    using SliderAtt  = APVTS::SliderAttachment;
-    using ComboAtt   = APVTS::ComboBoxAttachment;
-    using ButtonAtt  = APVTS::ButtonAttachment;
+    using APVTS     = juce::AudioProcessorValueTreeState;
+    using SliderAtt = APVTS::SliderAttachment;
+    using ComboAtt  = APVTS::ComboBoxAttachment;
+    using ButtonAtt = APVTS::ButtonAttachment;
 
     struct Knob
     {
@@ -38,33 +42,39 @@ private:
         std::unique_ptr<ComboAtt> att;
     };
 
-    struct AgentColumn
-    {
-        juce::ToggleButton onButton;
-        std::unique_ptr<ButtonAtt> onAtt;
+    void makeKnob  (Knob&, const juce::String& text);
+    void makeCombo (Combo&, const juce::String& text);
+    void attachKnob  (Knob&, const juce::String& paramID);
+    void attachCombo (Combo&, const juce::String& paramID);
 
-        Combo division;
-        Combo chord, inversion;
-        juce::ToggleButton seventhButton;
-        std::unique_ptr<ButtonAtt> seventhAtt;
-
-        Knob  density, gate, range, octave, velocity, velRandom, poly;
-
-        Combo source, mode;
-        Knob  intensity, offset;
-
-        juce::Colour accent;
-    };
-
-    void setupKnob  (Knob&, const juce::String& paramID, const juce::String& text,
-                     juce::Colour accent);
-    void setupCombo (Combo&, const juce::String& paramID, const juce::String& text);
-    void layoutColumn (AgentColumn&, juce::Rectangle<int> area);
+    void focusAgent (int agent);      // rebinds the band
+    void tintBand (juce::Colour);
 
     EphemerisProcessor& proc;
+    EphemerisLookAndFeel lnf;
 
-    Combo root, scale, degreePin;
-    AgentColumn cols[EphemerisProcessor::numAgents];
+    OrbitView   orbit;
+    MotivusView motivus;
+
+    // global
+    Combo root, scale;
+
+    // band: identity
+    juce::ToggleButton onButton;
+    std::unique_ptr<ButtonAtt> onAtt;
+    Combo division, chord, inversion;
+    juce::ToggleButton seventhButton;
+    std::unique_ptr<ButtonAtt> seventhAtt;
+
+    // band: nine encoders (two staggered baselines)
+    Knob density, gate, range, octave, velocity, velRandom, poly, overlap, lfoDepth;
+    Combo lfoRate;
+
+    // band: relationship
+    Combo source, mode;
+    Knob  intensity, offset;
+
+    int focused = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EphemerisEditor)
 };

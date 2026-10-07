@@ -1,266 +1,285 @@
 #include "PluginEditor.h"
 
+using namespace ephemeris::ui;
+
 namespace
 {
-    const juce::Colour kBackground { 0xff141218 };   // near-black violet
-    const juce::Colour kPanel      { 0xff1e1b24 };
-    const juce::Colour kText       { 0xffd8d4e0 };
-
-    const juce::Colour kAccents[4] =
-    {
-        juce::Colour (0xffd9a441),   // A — brass/amber
-        juce::Colour (0xff4fb8a8),   // B — teal
-        juce::Colour (0xffc4553d),   // C — rust
-        juce::Colour (0xff9a6fd0),   // D — violet
-    };
-
     constexpr int kWidth  = 1000;
-    constexpr int kHeight = 700;
+    constexpr int kHeight = 740;
+    constexpr int kBandH  = 200;
+    const char* kPrefix[] = { "A_", "B_", "C_", "D_" };
+    const char* kNames[]  = { "agent a", "agent b", "agent c", "agent d" };
 }
 
 EphemerisEditor::EphemerisEditor (EphemerisProcessor& p)
-    : AudioProcessorEditor (p), proc (p)
+    : AudioProcessorEditor (p), proc (p), orbit (p), motivus (p)
 {
-    // --- Global bar ------------------------------------------------------
-    setupCombo (root,      "root",   "ROOT");
-    setupCombo (scale,     "scale",  "SCALE");
-    setupCombo (degreePin, "degree", "DEGREE PIN");
+    setLookAndFeel (&lnf);
 
-    // --- Agent columns ---------------------------------------------------
-    static const char* prefixes[] = { "A_", "B_", "C_", "D_" };
-    static const char* names[]    = { "AGENT A", "AGENT B", "AGENT C", "AGENT D" };
+    addAndMakeVisible (orbit);
+    addAndMakeVisible (motivus);
+    orbit.onFocusChanged = [this] (int a) { focusAgent (a); };
 
-    for (int i = 0; i < EphemerisProcessor::numAgents; ++i)
-    {
-        auto& c = cols[i];
-        const juce::String pre = prefixes[i];
-        c.accent = kAccents[i];
+    // Global (the key) — attached once
+    makeCombo (root,  "root");
+    makeCombo (scale, "scale");
+    attachCombo (root,  "root");
+    attachCombo (scale, "scale");
 
-        c.onButton.setButtonText (names[i]);
-        c.onButton.setColour (juce::ToggleButton::textColourId, c.accent);
-        c.onButton.setColour (juce::ToggleButton::tickColourId, c.accent);
-        addAndMakeVisible (c.onButton);
-        c.onAtt = std::make_unique<ButtonAtt> (proc.apvts, pre + "enabled",
-                                               c.onButton);
+    // Band widgets — created once, attached per focus
+    addAndMakeVisible (onButton);
+    addAndMakeVisible (seventhButton);
+    seventhButton.setButtonText ("7th");
 
-        setupCombo (c.division, pre + "division", "DIV");
-        setupCombo (c.chord,     pre + "chord",     "CHORD");
-        setupCombo (c.inversion, pre + "inversion", "INV");
+    makeCombo (division,  "div");
+    makeCombo (chord,     "chord");
+    makeCombo (inversion, "inv");
+    makeCombo (lfoRate,   "lfo rate");
+    makeCombo (source,    "listens to");
+    makeCombo (mode,      "mode");
 
-        c.seventhButton.setButtonText ("7th");
-        c.seventhButton.setColour (juce::ToggleButton::textColourId, kText);
-        c.seventhButton.setColour (juce::ToggleButton::tickColourId, c.accent);
-        addAndMakeVisible (c.seventhButton);
-        c.seventhAtt = std::make_unique<ButtonAtt> (proc.apvts, pre + "seventh",
-                                                    c.seventhButton);
+    makeKnob (density,   "density");
+    makeKnob (gate,      "gate");
+    makeKnob (range,     "range");
+    makeKnob (octave,    "octave");
+    makeKnob (velocity,  "velocity");
+    makeKnob (velRandom, "vel rnd");
+    makeKnob (poly,      "poly");
+    makeKnob (overlap,   "overlap");
+    makeKnob (lfoDepth,  "vel lfo");
+    makeKnob (intensity, "intensity");
+    makeKnob (offset,    "offset");
 
-        setupKnob  (c.density,   pre + "density",   "DENSITY",  c.accent);
-        setupKnob  (c.gate,      pre + "gate",      "GATE",     c.accent);
-        setupKnob  (c.range,     pre + "range",     "RANGE",    c.accent);
-        setupKnob  (c.octave,    pre + "octave",    "OCTAVE",   c.accent);
-        setupKnob  (c.velocity,  pre + "velocity",  "VEL",      c.accent);
-        setupKnob  (c.velRandom, pre + "velrandom", "VEL RND",  c.accent);
-        setupKnob  (c.poly,      pre + "poly",      "POLY",     c.accent);
-
-        setupCombo (c.source, pre + "relsource", "LISTENS TO");
-        setupCombo (c.mode,   pre + "relmode",   "MODE");
-        setupKnob  (c.intensity, pre + "relintensity", "INTENSITY", c.accent);
-        setupKnob  (c.offset,    pre + "reloffset",    "OFFSET",    c.accent);
-    }
+    focusAgent (juce::jlimit (0, 3, proc.focusedAgent));
 
     setSize (kWidth, kHeight);
 }
 
-void EphemerisEditor::setupKnob (Knob& k, const juce::String& paramID,
-                                 const juce::String& text, juce::Colour accent)
+EphemerisEditor::~EphemerisEditor()
+{
+    setLookAndFeel (nullptr);
+}
+
+// ---------------------------------------------------------------------------
+// Widget factories
+// ---------------------------------------------------------------------------
+void EphemerisEditor::makeKnob (Knob& k, const juce::String& text)
 {
     k.slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 58, 14);
-    k.slider.setColour (juce::Slider::rotarySliderFillColourId, accent);
-    k.slider.setColour (juce::Slider::rotarySliderOutlineColourId,
-                        accent.withAlpha (0.25f));
-    k.slider.setColour (juce::Slider::thumbColourId, accent.brighter());
-    k.slider.setColour (juce::Slider::textBoxTextColourId, kText);
-    k.slider.setColour (juce::Slider::textBoxOutlineColourId,
-                        juce::Colours::transparentBlack);
+    k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 56, 13);
     addAndMakeVisible (k.slider);
 
     k.label.setText (text, juce::dontSendNotification);
     k.label.setJustificationType (juce::Justification::centred);
-    k.label.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
-    k.label.setColour (juce::Label::textColourId, kText.withAlpha (0.7f));
+    k.label.setFont (engraved (10.5f));
+    k.label.setColour (juce::Label::textColourId, brassDark);
     addAndMakeVisible (k.label);
+}
 
+void EphemerisEditor::makeCombo (Combo& c, const juce::String& text)
+{
+    addAndMakeVisible (c.box);
+    c.label.setText (text, juce::dontSendNotification);
+    c.label.setJustificationType (juce::Justification::centred);
+    c.label.setFont (engraved (10.5f));
+    c.label.setColour (juce::Label::textColourId, brassDark);
+    addAndMakeVisible (c.label);
+}
+
+void EphemerisEditor::attachKnob (Knob& k, const juce::String& paramID)
+{
+    k.att.reset();
     k.att = std::make_unique<SliderAtt> (proc.apvts, paramID, k.slider);
 }
 
-void EphemerisEditor::setupCombo (Combo& c, const juce::String& paramID,
-                                  const juce::String& text)
+void EphemerisEditor::attachCombo (Combo& c, const juce::String& paramID)
 {
-    // Populate from the parameter's own choice list — single source of truth.
-    if (auto* p = dynamic_cast<juce::AudioParameterChoice*> (
-                      proc.apvts.getParameter (paramID)))
+    c.att.reset();
+    c.box.clear (juce::dontSendNotification);
+    if (auto* p = dynamic_cast<juce::AudioParameterChoice*> (proc.apvts.getParameter (paramID)))
     {
         int id = 1;
-        for (auto& choice : p->choices)
-            c.box.addItem (choice, id++);
+        for (auto& ch : p->choices) c.box.addItem (ch, id++);
     }
-
-    c.box.setColour (juce::ComboBox::backgroundColourId, kPanel);
-    c.box.setColour (juce::ComboBox::textColourId, kText);
-    c.box.setColour (juce::ComboBox::outlineColourId, kText.withAlpha (0.15f));
-    c.box.setColour (juce::ComboBox::arrowColourId, kText.withAlpha (0.6f));
-    addAndMakeVisible (c.box);
-
-    c.label.setText (text, juce::dontSendNotification);
-    c.label.setJustificationType (juce::Justification::centred);
-    c.label.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
-    c.label.setColour (juce::Label::textColourId, kText.withAlpha (0.7f));
-    addAndMakeVisible (c.label);
-
     c.att = std::make_unique<ComboAtt> (proc.apvts, paramID, c.box);
 }
 
 // ---------------------------------------------------------------------------
-
-void EphemerisEditor::paint (juce::Graphics& g)
+// Focus
+// ---------------------------------------------------------------------------
+void EphemerisEditor::tintBand (juce::Colour accent)
 {
-    g.fillAll (kBackground);
+    Knob* knobs[] = { &density, &gate, &range, &octave, &velocity, &velRandom,
+                      &poly, &overlap, &lfoDepth, &intensity, &offset };
+    for (auto* k : knobs)
+        k->slider.setColour (juce::Slider::rotarySliderFillColourId, accent);
 
-    // Title
-    g.setColour (kText);
-    g.setFont (juce::Font (juce::FontOptions (22.0f, juce::Font::bold)));
-    g.drawText ("E P H E M E R I S", 20, 12, 300, 28,
-                juce::Justification::centredLeft);
-
-    g.setFont (juce::Font (juce::FontOptions (11.0f)));
-    g.setColour (kText.withAlpha (0.45f));
-    g.drawText ("generative midi quartet", 22, 38, 300, 16,
-                juce::Justification::centredLeft);
-
-    // Column panels
-    auto area = getLocalBounds().reduced (12).withTrimmedTop (96);
-    const int colW = area.getWidth() / 4;
-    for (int i = 0; i < 4; ++i)
-    {
-        auto r = area.removeFromLeft (colW).reduced (5).toFloat();
-        g.setColour (kPanel);
-        g.fillRoundedRectangle (r, 10.0f);
-        g.setColour (kAccents[i].withAlpha (0.35f));
-        g.drawRoundedRectangle (r, 10.0f, 1.2f);
-
-        // Relationship section divider
-        const float divY = r.getY() + 382.0f;
-        g.setColour (kAccents[i].withAlpha (0.2f));
-        g.drawLine (r.getX() + 12, divY, r.getRight() - 12, divY, 1.0f);
-    }
+    onButton.setColour (juce::ToggleButton::textColourId, accent);
+    onButton.setColour (juce::ToggleButton::tickColourId, accent);
+    seventhButton.setColour (juce::ToggleButton::textColourId, ink);
+    seventhButton.setColour (juce::ToggleButton::tickColourId, accent);
 }
 
-void EphemerisEditor::layoutColumn (AgentColumn& c, juce::Rectangle<int> area)
+void EphemerisEditor::focusAgent (int agent)
 {
-    area = area.reduced (10, 8);
+    agent = juce::jlimit (0, 3, agent);
+    if (agent == focused) return;
+    focused = agent;
+    proc.focusedAgent = agent;
 
-    c.onButton.setBounds (area.removeFromTop (24));
-    area.removeFromTop (2);
+    const juce::String pre = kPrefix[agent];
 
-    // Row: DIV | CHORD | INV  (three combos)
-    {
-        auto row = area.removeFromTop (36);
-        const int w = row.getWidth() / 3;
-        auto a = row.removeFromLeft (w);
-        auto b = row.removeFromLeft (w);
-        c.division.label.setBounds  (a.removeFromTop (12));
-        c.division.box.setBounds    (a.reduced (3, 1));
-        c.chord.label.setBounds     (b.removeFromTop (12));
-        c.chord.box.setBounds       (b.reduced (3, 1));
-        c.inversion.label.setBounds (row.removeFromTop (12));
-        c.inversion.box.setBounds   (row.reduced (3, 1));
-    }
-    area.removeFromTop (2);
+    onButton.setButtonText (kNames[agent]);
+    onAtt.reset();
+    onAtt = std::make_unique<ButtonAtt> (proc.apvts, pre + "enabled", onButton);
+    seventhAtt.reset();
+    seventhAtt = std::make_unique<ButtonAtt> (proc.apvts, pre + "seventh", seventhButton);
 
-    // Row: 7th toggle, right-aligned under INV
-    {
-        auto row = area.removeFromTop (20);
-        c.seventhButton.setBounds (row.removeFromRight (row.getWidth() / 3).reduced (3, 0));
-    }
-    area.removeFromTop (2);
+    attachCombo (division,  pre + "division");
+    attachCombo (chord,     pre + "chord");
+    attachCombo (inversion, pre + "inversion");
+    attachCombo (lfoRate,   pre + "lforate");
+    attachCombo (source,    pre + "relsource");
+    attachCombo (mode,      pre + "relmode");
 
-    // Knob grid 3 x 2, then POLY centred
-    Knob* grid[2][3] = { { &c.density, &c.gate,     &c.range },
-                         { &c.octave,  &c.velocity, &c.velRandom } };
+    attachKnob (density,   pre + "density");
+    attachKnob (gate,      pre + "gate");
+    attachKnob (range,     pre + "range");
+    attachKnob (octave,    pre + "octave");
+    attachKnob (velocity,  pre + "velocity");
+    attachKnob (velRandom, pre + "velrandom");
+    attachKnob (poly,      pre + "poly");
+    attachKnob (overlap,   pre + "overlap");
+    attachKnob (lfoDepth,  pre + "lfodepth");
+    attachKnob (intensity, pre + "relintensity");
+    attachKnob (offset,    pre + "reloffset");
 
-    for (int rIdx = 0; rIdx < 2; ++rIdx)
-    {
-        auto row = area.removeFromTop (92);
-        const int w = row.getWidth() / 3;
-        for (int k = 0; k < 3; ++k)
-        {
-            auto cell = row.removeFromLeft (w);
-            grid[rIdx][k]->label.setBounds (cell.removeFromTop (12));
-            grid[rIdx][k]->slider.setBounds (cell.reduced (2));
-        }
-    }
-    {
-        auto row = area.removeFromTop (90);
-        const int w = row.getWidth() / 3;
-        auto cell = row.withSizeKeepingCentre (w, row.getHeight());
-        c.poly.label.setBounds (cell.removeFromTop (12));
-        c.poly.slider.setBounds (cell.reduced (2));
-    }
+    tintBand (agentColour[agent]);
+    orbit.repaint();
+    repaint();
+}
 
-    area.removeFromTop (12);   // divider
+// ---------------------------------------------------------------------------
+// Paint / layout
+// ---------------------------------------------------------------------------
+void EphemerisEditor::paint (juce::Graphics& g)
+{
+    EphemerisLookAndFeel::paintSurface (g, getLocalBounds());
 
-    // Relationship: LISTENS TO | MODE, then INTENSITY | OFFSET
-    {
-        auto row = area.removeFromTop (36);
-        const int half = row.getWidth() / 2;
-        auto l = row.removeFromLeft (half);
-        c.source.label.setBounds (l.removeFromTop (12));
-        c.source.box.setBounds   (l.reduced (6, 1));
-        c.mode.label.setBounds   (row.removeFromTop (12));
-        c.mode.box.setBounds     (row.reduced (6, 1));
-    }
-    area.removeFromTop (2);
-    {
-        auto row = area.removeFromTop (92);
-        const int half = row.getWidth() / 2;
-        auto l = row.removeFromLeft (half);
-        c.intensity.label.setBounds (l.removeFromTop (12));
-        c.intensity.slider.setBounds (l.reduced (6));
-        c.offset.label.setBounds (row.removeFromTop (12));
-        c.offset.slider.setBounds (row.reduced (6));
-    }
+    // Title (right), hints (left)
+    g.setColour (brass);
+    g.setFont (engraved (22.0f).withExtraKerningFactor (0.42f));
+    g.drawText ("ephemeris", getWidth() - 340, 22, 300, 28, juce::Justification::centredRight);
+    g.setColour (brassDark);
+    g.setFont (engraved (11.0f).withExtraKerningFactor (0.25f));
+    g.drawText (juce::String::fromUTF8 ("generative orrery  \xc2\xb7  four voices"),
+                getWidth() - 340, 48, 300, 16, juce::Justification::centredRight);
+    g.setFont (engraved (10.5f).withExtraKerningFactor (0.2f));
+    g.drawText ("drag a sphere along its orbit to change register", 44, 30, 420, 14,
+                juce::Justification::centredLeft);
+    g.drawText ("click a sphere to focus it", 44, 46, 420, 14, juce::Justification::centredLeft);
+
+    // Band: engraved separator with the focused agent's accent
+    const int bandTop = getHeight() - kBandH - 12;
+    const auto acc = agentColour[juce::jlimit (0, 3, focused)];
+    g.setColour (brassEngr);
+    g.drawLine (30.0f, (float) bandTop, (float) getWidth() - 30.0f, (float) bandTop, 1.0f);
+    g.setColour (acc.withAlpha (0.55f));
+    g.drawLine (44.0f, (float) bandTop, 180.0f, (float) bandTop, 1.4f);
+
+    // Legend
+    const float ly = (float) getHeight() - 22.0f;
+    g.setColour (ink.withAlpha (0.6f));
+    g.drawLine (44, ly, 70, ly, 1.2f);
+    { const float d[] = { 7.0f, 5.0f }; g.drawDashedLine ({ 154, ly, 180, ly }, d, 2, 1.2f); }
+    { const float d[] = { 2.0f, 6.0f }; g.drawDashedLine ({ 276, ly, 302, ly }, d, 2, 1.2f); }
+    g.setColour (brassDark);
+    g.setFont (engraved (10.0f).withExtraKerningFactor (0.25f));
+    g.drawText ("follow",   78,  (int) ly - 7, 70, 14, juce::Justification::centredLeft);
+    g.drawText ("contrary", 188, (int) ly - 7, 80, 14, juce::Justification::centredLeft);
+    g.drawText ("shadow",   310, (int) ly - 7, 70, 14, juce::Justification::centredLeft);
 }
 
 void EphemerisEditor::resized()
 {
-    auto bounds = getLocalBounds().reduced (12);
+    auto bounds = getLocalBounds();
 
-    // Global bar: right side of the title area
-    auto top = bounds.removeFromTop (84);
-    top.removeFromLeft (320);                       // title zone
-    const int gw = 150;
-    auto gArea = top.removeFromRight (gw * 3 + 20).reduced (0, 14);
+    // Orbit field
+    auto field = bounds.withTrimmedTop (70).withTrimmedBottom (kBandH + 16).reduced (24, 0);
+    orbit.setBounds (field);
 
-    auto place = [&gArea] (Combo& c, int w)
+    // The key: two small selectors under the hints, top-left
     {
-        auto cell = gArea.removeFromLeft (w);
-        c.label.setBounds (cell.removeFromTop (14));
-        c.box.setBounds (cell.reduced (10, 4));
-    };
-    place (root, gw);
-    place (scale, gw);
-    place (degreePin, gw + 20);
+        auto k = juce::Rectangle<int> (44, 62, 260, 40);
+        auto a = k.removeFromLeft (120);
+        root.label.setBounds  (a.removeFromTop (12)); root.box.setBounds  (a.reduced (0, 2));
+        k.removeFromLeft (10);
+        scale.label.setBounds (k.removeFromTop (12)); scale.box.setBounds (k.reduced (0, 2));
+    }
 
-    // Agent columns
-    auto area = getLocalBounds().reduced (12).withTrimmedTop (96);
-    const int colW = area.getWidth() / 4;
-    for (int i = 0; i < EphemerisProcessor::numAgents; ++i)
-        layoutColumn (cols[i], area.removeFromLeft (colW).reduced (5));
+    // Band
+    auto band = bounds.removeFromBottom (kBandH + 12).reduced (44, 0).withTrimmedBottom (34);
+    band.removeFromTop (12);
+
+    // identity column
+    auto ident = band.removeFromLeft (170);
+    onButton.setBounds (ident.removeFromTop (24));
+    ident.removeFromTop (6);
+    {
+        auto row = ident.removeFromTop (38);
+        const int w = row.getWidth() / 3;
+        auto a = row.removeFromLeft (w); auto b = row.removeFromLeft (w);
+        division.label.setBounds  (a.removeFromTop (12)); division.box.setBounds  (a.reduced (2, 1));
+        chord.label.setBounds     (b.removeFromTop (12)); chord.box.setBounds     (b.reduced (2, 1));
+        inversion.label.setBounds (row.removeFromTop (12)); inversion.box.setBounds (row.reduced (2, 1));
+    }
+    ident.removeFromTop (6);
+    {
+        auto row = ident.removeFromTop (38);
+        auto l = row.removeFromLeft (row.getWidth() * 2 / 3);
+        lfoRate.label.setBounds (l.removeFromTop (12)); lfoRate.box.setBounds (l.reduced (2, 1));
+        row.removeFromTop (12);
+        seventhButton.setBounds (row.reduced (2, 1));
+    }
+
+    band.removeFromLeft (16);
+
+    // nine encoders, staggered baselines
+    Knob* knobs[] = { &density, &gate, &range, &octave, &velocity, &velRandom, &poly, &overlap, &lfoDepth };
+    auto enc = band.removeFromLeft (9 * 58);
+    for (int i = 0; i < 9; ++i)
+    {
+        auto cell = enc.removeFromLeft (58);
+        cell.removeFromTop (i % 2 == 0 ? 0 : 26);
+        cell = cell.withHeight (108);
+        knobs[i]->label.setBounds (cell.removeFromTop (12));
+        knobs[i]->slider.setBounds (cell.reduced (1));
+    }
+
+    band.removeFromLeft (18);
+
+    // relationship
+    auto rel = band.removeFromLeft (200);
+    {
+        auto row = rel.removeFromTop (38);
+        const int half = row.getWidth() / 2;
+        auto l = row.removeFromLeft (half);
+        source.label.setBounds (l.removeFromTop (12)); source.box.setBounds (l.reduced (3, 1));
+        mode.label.setBounds (row.removeFromTop (12)); mode.box.setBounds (row.reduced (3, 1));
+    }
+    rel.removeFromTop (4);
+    {
+        auto row = rel.removeFromTop (100);
+        const int half = row.getWidth() / 2;
+        auto l = row.removeFromLeft (half);
+        intensity.label.setBounds (l.removeFromTop (12)); intensity.slider.setBounds (l.reduced (4));
+        offset.label.setBounds (row.removeFromTop (12)); offset.slider.setBounds (row.reduced (4));
+    }
+
+    band.removeFromLeft (8);
+    motivus.setBounds (band.withHeight (150));
 }
 
-// ---------------------------------------------------------------------------
-// Processor's editor factory lives here now.
 // ---------------------------------------------------------------------------
 juce::AudioProcessorEditor* EphemerisProcessor::createEditor()
 {

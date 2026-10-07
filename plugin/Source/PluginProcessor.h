@@ -37,6 +37,22 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
+    // UI telemetry: note-on counters per agent, published after each block.
+    uint32_t activityCount (int agent) const
+        { return activity[(size_t) juce::jlimit (0, numAgents - 1, agent)].load (std::memory_order_relaxed); }
+
+    // UI-selected focus (which sphere the band edits). UI thread only.
+    int focusedAgent = 0;
+
+    // --- Motivus: eight snapshots of every parameter, saved with the state.
+    //     UI/message thread only (recall sets parameters via the host API).
+    static constexpr int numSnapshots = 8;
+    void storeSnapshot  (int slot);
+    void recallSnapshot (int slot);
+    void clearSnapshot  (int slot);
+    bool hasSnapshot    (int slot) const;
+    int  activeSnapshot() const;
+
 private:
     struct AgentDefaults
     {
@@ -65,6 +81,9 @@ private:
         std::atomic<float>* velocity     = nullptr;
         std::atomic<float>* velRandom    = nullptr;
         std::atomic<float>* poly         = nullptr;
+        std::atomic<float>* overlap      = nullptr;
+        std::atomic<float>* lfoRate      = nullptr;
+        std::atomic<float>* lfoDepth     = nullptr;
         std::atomic<float>* chord        = nullptr;
         std::atomic<float>* inversion    = nullptr;
         std::atomic<float>* seventh      = nullptr;
@@ -79,12 +98,15 @@ private:
 
     std::atomic<float>* pRoot   = nullptr;
     std::atomic<float>* pScale  = nullptr;
-    std::atomic<float>* pDegree = nullptr;
 
     AgentControls controls[numAgents];
 
     ephemeris::Ensemble  ensemble;
     ephemeris::EventList events;
+    std::array<std::atomic<uint32_t>, numAgents> activity {};
+
+    juce::ValueTree motivusTree();
+    juce::ValueTree slotTree (int slot, bool create);
 
     double sr = 44100.0;
 

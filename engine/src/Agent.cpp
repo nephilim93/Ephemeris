@@ -7,14 +7,13 @@ namespace ephemeris
 void Agent::reset (uint64_t seed)
 {
     rngState = seed != 0 ? seed : 0x9E3779B97F4A7C15ull;
-    lastGridIndex       = -1;
-    samplesUntilNoteOff = -1;
-    activeNotes         = { -1, -1 };
-    activeCount         = 0;
-    lastPlayedDegree    = 0;
-    historyWrite        = 0;
-    historySize         = 0;
+    lastGridIndex    = -1;
+    lastPlayedDegree = 0;
+    historyWrite     = 0;
+    historySize      = 0;
     degreeHistory.fill (0);
+    notesFired = 0;
+    for (auto& v : voices) v = {};
 }
 
 uint32_t Agent::nextRandom()
@@ -37,23 +36,73 @@ void Agent::pushHistory (int degree)
     if (historySize < historyCapacity) ++historySize;
 }
 
-void Agent::releaseActive (EventList& out, uint8_t ch, int sampleOffset)
+// ---------------------------------------------------------------------------
+// Voice pool
+// ---------------------------------------------------------------------------
+
+void Agent::releaseAll (EventList& out, uint8_t ch, int offset)
 {
-    for (int v = 0; v < maxVoices; ++v)
-    {
-        if (activeNotes[(size_t) v] >= 0)
+    for (auto& v : voices)
+        if (v.note >= 0)
         {
-            out.add ({ MidiEvent::Type::NoteOff, ch,
-                       (uint8_t) activeNotes[(size_t) v], 0, sampleOffset });
-            activeNotes[(size_t) v] = -1;
+            out.add ({ MidiEvent::Type::NoteOff, ch, (uint8_t) v.note, 0, offset });
+            v.note = -1;
+        }
+}
+
+void Agent::startVoice (EventList& out, uint8_t ch, int note, int vel,
+                        int offset, int offAt)
+{
+    // Same pitch already sounding: release it first, or its later note-off
+    // would silence the new note too.
+    for (auto& v : voices)
+        if (v.note == note)
+        {
+            out.add ({ MidiEvent::Type::NoteOff, ch, (uint8_t) v.note, 0, offset });
+            v.note = -1;
+        }
+
+    // Find a free slot; if none, steal the one releasing soonest.
+    Voice* slot = nullptr;
+    for (auto& v : voices)
+        if (v.note < 0) { slot = &v; break; }
+
+    if (slot == nullptr)
+    {
+        slot = &voices[0];
+        for (auto& v : voices)
+            if (v.offAt < slot->offAt) slot = &v;
+        out.add ({ MidiEvent::Type::NoteOff, ch, (uint8_t) slot->note, 0, offset });
+    }
+
+    out.add ({ MidiEvent::Type::NoteOn, ch, (uint8_t) note, (uint8_t) vel, offset });
+    slot->note  = note;
+    slot->offAt = offAt;
+}
+
+void Agent::flushDue (EventList& out, uint8_t ch, int numSamples)
+{
+    for (auto& v : voices)
+    {
+        if (v.note < 0) continue;
+
+        if (v.offAt < numSamples)
+        {
+            const int at = v.offAt < 0 ? 0 : v.offAt;
+            out.add ({ MidiEvent::Type::NoteOff, ch, (uint8_t) v.note, 0, at });
+            v.note = -1;
+        }
+        else
+        {
+            v.offAt -= numSamples;
         }
     }
-    activeCount = 0;
 }
 
 // ---------------------------------------------------------------------------
-// Chord construction: stacked thirds in scale degrees, then inversion.
+// Chords
 // ---------------------------------------------------------------------------
+
 ChordTones Agent::buildChord (const GlobalMusic& g, const AgentParams& p)
 {
     ChordTones c;
@@ -65,7 +114,6 @@ ChordTones Agent::buildChord (const GlobalMusic& g, const AgentParams& p)
     for (int i = 0; i < c.count; ++i)
         c.tones[(size_t) i] = d + 2 * i;
 
-    // Inversion: lift the lowest 'inv' tones up an octave, keep ascending.
     int inv = p.inversion;
     if (inv < 0) inv = 0;
     if (inv > c.count - 1) inv = c.count - 1;
@@ -78,7 +126,6 @@ ChordTones Agent::buildChord (const GlobalMusic& g, const AgentParams& p)
         c.tones[(size_t) c.count - 1] = lifted;
     }
 
-    // Normalise so the lowest tone sits within the first octave window.
     while (c.tones[0] >= c.scaleSize)
         for (int i = 0; i < c.count; ++i)
             c.tones[(size_t) i] -= c.scaleSize;
@@ -88,7 +135,6 @@ ChordTones Agent::buildChord (const GlobalMusic& g, const AgentParams& p)
 
 int Agent::snapToChord (int degree, const ChordTones& chord)
 {
-    // Nearest chord tone in any octave.
     int best = degree, bestDist = 1 << 20;
     const int size = chord.scaleSize;
     const int octaveOf = degree >= 0 ? degree / size : (degree - size + 1) / size;
@@ -111,11 +157,10 @@ int Agent::snapToChord (int degree, const ChordTones& chord)
 int Agent::companionDegree (int degree, const ChordTones* chord)
 {
     if (chord == nullptr)
-        return degree + ((nextRandom() & 1u) ? 2 : 4);   // scale 3rd or 5th
+        return degree + ((nextRandom() & 1u) ? 2 : 4);
 
-    // Next chord tone above 'degree' (wrapping into the next octave).
     const int size = chord->scaleSize;
-    int best = degree + size;   // fallback: octave
+    int best = degree + size;
     for (int oct = 0; oct <= 1; ++oct)
         for (int i = 0; i < chord->count; ++i)
         {
@@ -135,11 +180,9 @@ int Agent::chooseDegree (const GlobalMusic& g, const AgentParams& p,
 
     const int span = p.degreeSpan > 0 ? p.degreeSpan : 1;
 
-    // Free roll: within span, or across chord tones spread over octaves.
     int freeRoll;
     if (chord)
     {
-        // Number of chord-tone slots that fit in 'span' scale degrees.
         int slots = (span * chord->count) / chord->scaleSize;
         if (slots < chord->count) slots = chord->count;
         const int i = (int) (nextRandom() % (uint32_t) slots);
@@ -192,6 +235,10 @@ int Agent::chooseDegree (const GlobalMusic& g, const AgentParams& p,
     return chord ? snapToChord (target, *chord) : target;
 }
 
+// ---------------------------------------------------------------------------
+// Process
+// ---------------------------------------------------------------------------
+
 void Agent::process (const Transport& t,
                      const GlobalMusic& g,
                      const AgentParams& p,
@@ -202,13 +249,11 @@ void Agent::process (const Transport& t,
 
     if (! t.playing || ! p.enabled)
     {
-        releaseActive (out, ch, 0);
-        samplesUntilNoteOff = -1;
+        releaseAll (out, ch, 0);
         lastGridIndex = -1;
         return;
     }
 
-    // Chord material for this block (cheap: a few ints).
     ChordTones chordStorage;
     const ChordTones* chord = nullptr;
     if (p.chordDegree >= 0)
@@ -220,9 +265,12 @@ void Agent::process (const Transport& t,
     const double samplesPerQuarter = t.sampleRate * 60.0 / t.bpm;
     const double ppqPerSample      = 1.0 / samplesPerQuarter;
     const double blockEndPpq       = t.ppqPosition + t.numSamples * ppqPerSample;
+    const double stepSamples       = p.gridPpq * samplesPerQuarter;
 
-    int gateSamples = (int) (p.gridPpq * samplesPerQuarter * p.gate);
+    int gateSamples = (int) (stepSamples * p.gate);
     if (gateSamples < 1) gateSamples = 1;
+
+    const int overlapSamples = (int) (stepSamples * p.overlap);
 
     long gridIndex = (long) std::ceil (t.ppqPosition / p.gridPpq - 1.0e-9);
 
@@ -247,20 +295,27 @@ void Agent::process (const Transport& t,
         const int note = Scale::degreeToMidi (g.scaleType, g.rootNote,
                                               degree, baseMidi);
 
-        int vel = p.baseVelocity;
-        if (p.velRandom > 0.0f)
+        // --- Velocity: base + LFO + random --------------------------------
+        float velF = (float) p.baseVelocity;
+
+        if (p.lfoDepth > 0.0f && p.lfoPeriodPpq > 0.0)
         {
-            const float spread = (nextFloat01() * 2.0f - 1.0f) * p.velRandom * 64.0f;
-            vel += (int) spread;
+            const double phase = (eventPpq / p.lfoPeriodPpq) * 6.283185307179586;
+            velF += (float) std::sin (phase) * p.lfoDepth * 64.0f;
         }
+
+        if (p.velRandom > 0.0f)
+            velF += (nextFloat01() * 2.0f - 1.0f) * p.velRandom * 64.0f;
+
+        int vel = (int) velF;
         if (vel < 1)   vel = 1;
         if (vel > 127) vel = 127;
 
-        releaseActive (out, ch, offset);
+        // --- Note length = gate + overlap (overlap rings into the next step)
+        const int holdSamples = gateSamples + overlapSamples;
 
-        out.add ({ MidiEvent::Type::NoteOn, ch, (uint8_t) note, (uint8_t) vel, offset });
-        activeNotes[0] = note;
-        activeCount    = 1;
+        startVoice (out, ch, note, vel, offset, offset + holdSamples);
+        ++notesFired;
 
         if (p.polyphony > 0.0f && nextFloat01() < p.polyphony)
         {
@@ -271,30 +326,15 @@ void Agent::process (const Transport& t,
             {
                 int cvel = vel - 12;
                 if (cvel < 1) cvel = 1;
-                out.add ({ MidiEvent::Type::NoteOn, ch, (uint8_t) companion,
-                           (uint8_t) cvel, offset });
-                activeNotes[1] = companion;
-                activeCount    = 2;
+                startVoice (out, ch, companion, cvel, offset, offset + holdSamples);
             }
         }
 
-        samplesUntilNoteOff = gateSamples;
-        lastPlayedDegree    = degree;
+        lastPlayedDegree = degree;
         pushHistory (degree);
     }
 
-    if (samplesUntilNoteOff >= 0)
-    {
-        if (samplesUntilNoteOff < t.numSamples)
-        {
-            releaseActive (out, ch, samplesUntilNoteOff);
-            samplesUntilNoteOff = -1;
-        }
-        else
-        {
-            samplesUntilNoteOff -= t.numSamples;
-        }
-    }
+    flushDue (out, ch, t.numSamples);
 }
 
 // ---------------------------------------------------------------------------
