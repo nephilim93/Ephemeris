@@ -25,6 +25,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout EphemerisProcessor::createLa
         60.0f,
         AudioParameterFloatAttributes().withLabel ("%")));
 
+    // --- Session 5: pitch vocabulary ------------------------------------
+    layout.add (std::make_unique<AudioParameterChoice> (
+        ParameterID { "root", 1 },
+        "Root",
+        StringArray { "C", "C#", "D", "D#", "E", "F",
+                      "F#", "G", "G#", "A", "A#", "B" },
+        0));
+
+    layout.add (std::make_unique<AudioParameterChoice> (
+        ParameterID { "scale", 1 },
+        "Scale",
+        StringArray { "Major", "Minor", "Dorian", "Mixolydian",
+                      "Pent Major", "Pent Minor", "Whole Tone" },
+        4));                                       // default: Pent Major
+
     return layout;
 }
 
@@ -35,6 +50,8 @@ EphemerisProcessor::EphemerisProcessor()
     pDivision = apvts.getRawParameterValue ("division");
     pDensity  = apvts.getRawParameterValue ("density");
     pGate     = apvts.getRawParameterValue ("gate");
+    pRoot     = apvts.getRawParameterValue ("root");
+    pScale    = apvts.getRawParameterValue ("scale");
 }
 
 void EphemerisProcessor::prepareToPlay (double sampleRate, int)
@@ -48,7 +65,6 @@ void EphemerisProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 {
     buffer.clear();
 
-    // ---- Gather host context -------------------------------------------
     ephemeris::BlockContext ctx;
     ctx.sampleRate = sr;
     ctx.numSamples = buffer.getNumSamples() > 0 ? buffer.getNumSamples() : 512;
@@ -63,17 +79,20 @@ void EphemerisProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         }
     }
 
-    // ---- Parameters -> engine context ----------------------------------
     static const double divisionPpq[] = { 1.0, 0.5, 0.25, 1.0 / 3.0, 1.0 / 6.0 };
     const int divIndex = juce::jlimit (0, 4, (int) pDivision->load());
     ctx.gridPpq = divisionPpq[divIndex];
     ctx.density = pDensity->load() * 0.01f;
     ctx.gate    = pGate->load()    * 0.01f;
 
-    // ---- Run the portable engine ---------------------------------------
+    ctx.rootNote  = juce::jlimit (0, 11, (int) pRoot->load());
+    ctx.scaleType = (ephemeris::Scale::Type)
+                        juce::jlimit (0, ephemeris::Scale::numTypes - 1,
+                                      (int) pScale->load());
+    ctx.degreeSpan = 8;   // ~1.5 octaves of scale degrees; parameter later
+
     engine.process (ctx, events);
 
-    // ---- Engine events -> JUCE MidiBuffer ------------------------------
     for (int i = 0; i < events.count; ++i)
     {
         const auto& e = events.events[(size_t) i];

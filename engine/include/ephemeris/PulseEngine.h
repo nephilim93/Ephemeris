@@ -2,18 +2,12 @@
 
 #include <array>
 #include <cstdint>
+#include "ephemeris/Scale.h"
 
 // ---------------------------------------------------------------------------
 // EPHEMERIS engine — portable generative core.
-//
-// Design rules (these are load-bearing for the hardware future):
-//   * Pure C++17. No JUCE, no OS calls, no heap allocation in process().
-//   * Host-agnostic: the caller supplies musical time; the engine returns
-//     events with sample offsets. It doesn't know what a plugin or a DAW is.
-//   * Deterministic: seedable RNG, so a performance can be reproduced.
-//
-// Today it holds the Session-4 pulse generator. The four agents and the
-// Conductor will grow inside this library, never inside the plugin.
+// Session 5: pitch selection now goes through Scale (root + type + span)
+// instead of a hardcoded note table.
 // ---------------------------------------------------------------------------
 
 namespace ephemeris
@@ -25,10 +19,9 @@ struct MidiEvent
     Type    type;
     uint8_t note;
     uint8_t velocity;
-    int     sampleOffset;   // position within the current block
+    int     sampleOffset;
 };
 
-// Fixed-capacity event list: no allocation, audio-thread safe.
 struct EventList
 {
     static constexpr int capacity = 256;
@@ -39,7 +32,6 @@ struct EventList
     void clear() { count = 0; }
 };
 
-// Parameters for one processing block — plain values, host-agnostic.
 struct BlockContext
 {
     bool   playing      = false;
@@ -48,9 +40,14 @@ struct BlockContext
     double sampleRate   = 44100.0;
     int    numSamples   = 0;
 
-    double gridPpq      = 0.5;    // musical division in quarter notes
-    float  density      = 0.7f;   // 0..1 probability per grid step
-    float  gate         = 0.6f;   // note length as fraction of division
+    double gridPpq      = 0.5;
+    float  density      = 0.7f;
+    float  gate         = 0.6f;
+
+    // --- Session 5: pitch vocabulary ---
+    Scale::Type scaleType = Scale::Type::PentatonicMajor;
+    int         rootNote  = 0;      // 0..11 = C..B
+    int         degreeSpan = 8;     // random degree drawn from [0, span)
 };
 
 class PulseEngine
@@ -59,12 +56,9 @@ public:
     PulseEngine() = default;
 
     void reset (uint64_t seed);
-
-    // Fills 'out' with the events for this block. Allocation-free.
     void process (const BlockContext& ctx, EventList& out);
 
 private:
-    // xorshift64* — tiny, fast, deterministic, embedded-friendly.
     uint64_t rngState = 0x9E3779B97F4A7C15ull;
     uint32_t nextRandom();
     float    nextFloat01();

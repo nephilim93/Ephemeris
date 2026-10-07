@@ -4,8 +4,7 @@
 #include "ephemeris/PulseEngine.h"
 
 // EPHEMERIS plugin — thin JUCE adapter.
-// Role: translate host world (playhead, parameters, MidiBuffer) to and from
-// the portable engine. Musical intelligence lives in engine/, not here.
+// Session 5 adds Root and Scale parameters feeding the engine's Scale module.
 
 class EphemerisProcessor : public juce::AudioProcessor
 {
@@ -43,9 +42,11 @@ private:
     std::atomic<float>* pDivision = nullptr;
     std::atomic<float>* pDensity  = nullptr;
     std::atomic<float>* pGate     = nullptr;
+    std::atomic<float>* pRoot     = nullptr;
+    std::atomic<float>* pScale    = nullptr;
 
     ephemeris::PulseEngine engine;
-    ephemeris::EventList   events;   // reused every block; never allocated in process
+    ephemeris::EventList   events;
 
     double sr = 44100.0;
 
