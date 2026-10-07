@@ -6,8 +6,7 @@
 
 // ---------------------------------------------------------------------------
 // EPHEMERIS engine — portable generative core.
-// Session 5: pitch selection now goes through Scale (root + type + span)
-// instead of a hardcoded note table.
+// Session 6: degree span + pinned-degree override, velocity dynamics.
 // ---------------------------------------------------------------------------
 
 namespace ephemeris
@@ -44,10 +43,16 @@ struct BlockContext
     float  density      = 0.7f;
     float  gate         = 0.6f;
 
-    // --- Session 5: pitch vocabulary ---
-    Scale::Type scaleType = Scale::Type::PentatonicMajor;
-    int         rootNote  = 0;      // 0..11 = C..B
+    // Pitch vocabulary
+    Scale::Type scaleType  = Scale::Type::PentatonicMajor;
+    int         rootNote   = 0;     // 0..11 = C..B
     int         degreeSpan = 8;     // random degree drawn from [0, span)
+    int         pinnedDegree = -1;  // >= 0 pins every note to this degree
+                                    // (test/debug aid; bypasses the random roll)
+
+    // Velocity dynamics
+    int   baseVelocity = 96;        // 1..127
+    float velRandom    = 0.0f;      // 0..1 — random +/- spread as fraction of 64
 };
 
 class PulseEngine

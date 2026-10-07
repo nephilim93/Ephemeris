@@ -4,7 +4,7 @@
 #include "ephemeris/PulseEngine.h"
 
 // EPHEMERIS plugin — thin JUCE adapter.
-// Session 5 adds Root and Scale parameters feeding the engine's Scale module.
+// Session 6 adds Range, Degree (pin), Velocity, and Vel Random parameters.
 
 class EphemerisProcessor : public juce::AudioProcessor
 {
@@ -39,11 +39,15 @@ public:
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
-    std::atomic<float>* pDivision = nullptr;
-    std::atomic<float>* pDensity  = nullptr;
-    std::atomic<float>* pGate     = nullptr;
-    std::atomic<float>* pRoot     = nullptr;
-    std::atomic<float>* pScale    = nullptr;
+    std::atomic<float>* pDivision  = nullptr;
+    std::atomic<float>* pDensity   = nullptr;
+    std::atomic<float>* pGate      = nullptr;
+    std::atomic<float>* pRoot      = nullptr;
+    std::atomic<float>* pScale     = nullptr;
+    std::atomic<float>* pRange     = nullptr;
+    std::atomic<float>* pDegree    = nullptr;
+    std::atomic<float>* pVelocity  = nullptr;
+    std::atomic<float>* pVelRandom = nullptr;
 
     ephemeris::PulseEngine engine;
     ephemeris::EventList   events;

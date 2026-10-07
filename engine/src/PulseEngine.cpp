@@ -65,16 +65,37 @@ void PulseEngine::process (const BlockContext& ctx, EventList& out)
         if (offset < 0)                   offset = 0;
         if (offset > ctx.numSamples - 1)  offset = ctx.numSamples - 1;
 
-        // --- Session 5: degrees + Scale instead of a note table ----------
-        const int span   = ctx.degreeSpan > 0 ? ctx.degreeSpan : 1;
-        const int degree = (int) (nextRandom() % (uint32_t) span);
-        const int note   = Scale::degreeToMidi (ctx.scaleType, ctx.rootNote,
-                                                degree, 60);
+        // --- Degree: pinned override, else random within span ------------
+        int degree;
+        if (ctx.pinnedDegree >= 0)
+        {
+            degree = ctx.pinnedDegree;
+        }
+        else
+        {
+            const int span = ctx.degreeSpan > 0 ? ctx.degreeSpan : 1;
+            degree = (int) (nextRandom() % (uint32_t) span);
+        }
+
+        const int note = Scale::degreeToMidi (ctx.scaleType, ctx.rootNote,
+                                              degree, 60);
+
+        // --- Velocity: base +/- random spread -----------------------------
+        int vel = ctx.baseVelocity;
+        if (ctx.velRandom > 0.0f)
+        {
+            // symmetric spread: up to +/- (velRandom * 64)
+            const float spread = (nextFloat01() * 2.0f - 1.0f)
+                               * ctx.velRandom * 64.0f;
+            vel += (int) spread;
+        }
+        if (vel < 1)   vel = 1;
+        if (vel > 127) vel = 127;
 
         if (currentNote >= 0)
             out.add ({ MidiEvent::Type::NoteOff, (uint8_t) currentNote, 0, offset });
 
-        out.add ({ MidiEvent::Type::NoteOn, (uint8_t) note, 96, offset });
+        out.add ({ MidiEvent::Type::NoteOn, (uint8_t) note, (uint8_t) vel, offset });
         currentNote         = note;
         samplesUntilNoteOff = gateSamples;
     }

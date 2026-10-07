@@ -25,7 +25,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout EphemerisProcessor::createLa
         60.0f,
         AudioParameterFloatAttributes().withLabel ("%")));
 
-    // --- Session 5: pitch vocabulary ------------------------------------
     layout.add (std::make_unique<AudioParameterChoice> (
         ParameterID { "root", 1 },
         "Root",
@@ -38,7 +37,35 @@ juce::AudioProcessorValueTreeState::ParameterLayout EphemerisProcessor::createLa
         "Scale",
         StringArray { "Major", "Minor", "Dorian", "Mixolydian",
                       "Pent Major", "Pent Minor", "Whole Tone" },
-        4));                                       // default: Pent Major
+        4));
+
+    // --- Session 6 ------------------------------------------------------
+    layout.add (std::make_unique<AudioParameterInt> (
+        ParameterID { "range", 1 },
+        "Range",
+        1, 14, 8,
+        AudioParameterIntAttributes().withLabel ("degrees")));
+
+    // Degree pin: "Random" = normal generative behavior; a number pins
+    // every note to that scale degree (testing / drone aid).
+    layout.add (std::make_unique<AudioParameterChoice> (
+        ParameterID { "degree", 1 },
+        "Degree",
+        StringArray { "Random", "0", "1", "2", "3", "4", "5", "6",
+                      "7", "8", "9", "10", "11", "12", "13" },
+        0));
+
+    layout.add (std::make_unique<AudioParameterInt> (
+        ParameterID { "velocity", 1 },
+        "Velocity",
+        1, 127, 96));
+
+    layout.add (std::make_unique<AudioParameterFloat> (
+        ParameterID { "velrandom", 1 },
+        "Vel Random",
+        NormalisableRange<float> (0.0f, 100.0f, 1.0f),
+        20.0f,
+        AudioParameterFloatAttributes().withLabel ("%")));
 
     return layout;
 }
@@ -47,11 +74,15 @@ EphemerisProcessor::EphemerisProcessor()
     : AudioProcessor (BusesProperties()),
       apvts (*this, nullptr, "PARAMS", createLayout())
 {
-    pDivision = apvts.getRawParameterValue ("division");
-    pDensity  = apvts.getRawParameterValue ("density");
-    pGate     = apvts.getRawParameterValue ("gate");
-    pRoot     = apvts.getRawParameterValue ("root");
-    pScale    = apvts.getRawParameterValue ("scale");
+    pDivision  = apvts.getRawParameterValue ("division");
+    pDensity   = apvts.getRawParameterValue ("density");
+    pGate      = apvts.getRawParameterValue ("gate");
+    pRoot      = apvts.getRawParameterValue ("root");
+    pScale     = apvts.getRawParameterValue ("scale");
+    pRange     = apvts.getRawParameterValue ("range");
+    pDegree    = apvts.getRawParameterValue ("degree");
+    pVelocity  = apvts.getRawParameterValue ("velocity");
+    pVelRandom = apvts.getRawParameterValue ("velrandom");
 }
 
 void EphemerisProcessor::prepareToPlay (double sampleRate, int)
@@ -89,7 +120,11 @@ void EphemerisProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     ctx.scaleType = (ephemeris::Scale::Type)
                         juce::jlimit (0, ephemeris::Scale::numTypes - 1,
                                       (int) pScale->load());
-    ctx.degreeSpan = 8;   // ~1.5 octaves of scale degrees; parameter later
+
+    ctx.degreeSpan   = juce::jlimit (1, 14, (int) pRange->load());
+    ctx.pinnedDegree = ((int) pDegree->load()) - 1;   // choice 0 = Random = -1
+    ctx.baseVelocity = juce::jlimit (1, 127, (int) pVelocity->load());
+    ctx.velRandom    = pVelRandom->load() * 0.01f;
 
     engine.process (ctx, events);
 
