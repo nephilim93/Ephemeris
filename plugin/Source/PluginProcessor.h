@@ -4,8 +4,7 @@
 #include "ephemeris/Agent.h"
 
 // EPHEMERIS plugin — thin JUCE adapter.
-// Session 7: two Agents (A on ch1, B on ch2) with independent personalities,
-// sharing Root/Scale. The generic editor groups params by their A_/B_ prefix.
+// Session 8: B gains a Relationship to A (mode, intensity, offset).
 
 class EphemerisProcessor : public juce::AudioProcessor
 {
@@ -63,6 +62,11 @@ private:
     std::atomic<float>* pRoot   = nullptr;
     std::atomic<float>* pScale  = nullptr;
     std::atomic<float>* pDegree = nullptr;
+
+    // B's relationship to A
+    std::atomic<float>* pRelMode      = nullptr;
+    std::atomic<float>* pRelIntensity = nullptr;
+    std::atomic<float>* pRelOffset    = nullptr;
 
     AgentControls agentA, agentB;
 

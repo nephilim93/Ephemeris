@@ -4,10 +4,6 @@
 namespace ephemeris
 {
 
-// ---------------------------------------------------------------------------
-// Agent
-// ---------------------------------------------------------------------------
-
 void Agent::reset (uint64_t seed)
 {
     rngState = seed != 0 ? seed : 0x9E3779B97F4A7C15ull;
@@ -15,6 +11,9 @@ void Agent::reset (uint64_t seed)
     currentNote         = -1;
     samplesUntilNoteOff = -1;
     lastPlayedDegree    = 0;
+    historyWrite        = 0;
+    historySize         = 0;
+    degreeHistory.fill (0);
 }
 
 uint32_t Agent::nextRandom()
@@ -30,9 +29,74 @@ float Agent::nextFloat01()
     return (float) (nextRandom() >> 8) / (float) (1u << 24);
 }
 
+void Agent::pushHistory (int degree)
+{
+    degreeHistory[(size_t) historyWrite] = degree;
+    historyWrite = (historyWrite + 1) % historyCapacity;
+    if (historySize < historyCapacity) ++historySize;
+}
+
+// ---------------------------------------------------------------------------
+// Degree choice — the relationship brain.
+// ---------------------------------------------------------------------------
+int Agent::chooseDegree (const GlobalMusic& g, const AgentParams& p,
+                         const Agent* source)
+{
+    if (g.pinnedDegree >= 0)
+        return g.pinnedDegree;
+
+    const int span = p.degreeSpan > 0 ? p.degreeSpan : 1;
+    const int freeRoll = (int) (nextRandom() % (uint32_t) span);
+
+    if (p.relMode == RelMode::Free || source == nullptr)
+        return freeRoll;
+
+    // Obey the relationship this note? (the humanity dial)
+    if (nextFloat01() >= p.relIntensity)
+        return freeRoll;
+
+    int target = freeRoll;
+
+    switch (p.relMode)
+    {
+        case RelMode::Follow:
+            target = source->lastDegree() + p.relOffset;
+            break;
+
+        case RelMode::Contrary:
+        {
+            // Mirror the source's degree around this agent's span center:
+            // source goes up, we go down, and vice versa.
+            const int center = span / 2;
+            target = 2 * center - source->lastDegree();
+            break;
+        }
+
+        case RelMode::Shadow:
+        {
+            int delay = p.relOffset >= 0 ? p.relOffset : -p.relOffset;
+            if (delay < 1) delay = 1;
+            target = source->degreeAgo (delay) + 0;   // canon at the unison
+            break;
+        }
+
+        default:
+            break;
+    }
+
+    // Keep the result in a sane melodic window: allow reaching slightly
+    // beyond the span (relationships may point there) but never wild.
+    const int lo = 0;
+    const int hi = span + 6;
+    if (target < lo) target = lo;
+    if (target > hi) target = hi;
+    return target;
+}
+
 void Agent::process (const Transport& t,
                      const GlobalMusic& g,
                      const AgentParams& p,
+                     const Agent* source,
                      EventList& out)
 {
     const uint8_t ch = (uint8_t) (p.channel < 1 ? 1 : (p.channel > 16 ? 16 : p.channel));
@@ -73,16 +137,7 @@ void Agent::process (const Transport& t,
         if (offset < 0)                 offset = 0;
         if (offset > t.numSamples - 1)  offset = t.numSamples - 1;
 
-        int degree;
-        if (g.pinnedDegree >= 0)
-        {
-            degree = g.pinnedDegree;
-        }
-        else
-        {
-            const int span = p.degreeSpan > 0 ? p.degreeSpan : 1;
-            degree = (int) (nextRandom() % (uint32_t) span);
-        }
+        const int degree = chooseDegree (g, p, source);
 
         const int baseMidi = 60 + p.octaveOffset * 12;
         const int note = Scale::degreeToMidi (g.scaleType, g.rootNote,
@@ -104,6 +159,7 @@ void Agent::process (const Transport& t,
         currentNote         = note;
         samplesUntilNoteOff = gateSamples;
         lastPlayedDegree    = degree;
+        pushHistory (degree);
     }
 
     if (samplesUntilNoteOff >= 0)
@@ -131,8 +187,6 @@ void Agent::process (const Transport& t,
 
 void Ensemble::reset (uint64_t seed)
 {
-    // Distinct, deterministic seed per agent: same session seed always
-    // reproduces the same four personalities.
     for (int i = 0; i < maxAgents; ++i)
         agents[(size_t) i].reset (seed * 0x9E3779B97F4A7C15ull + (uint64_t) (i + 1));
 }
@@ -148,7 +202,10 @@ void Ensemble::process (const Transport& t,
     if (numAgents > maxAgents) numAgents = maxAgents;
 
     for (int i = 0; i < numAgents; ++i)
-        agents[(size_t) i].process (t, g, params[i], out);
+    {
+        const Agent* source = (i == 0) ? nullptr : &agents[0];
+        agents[(size_t) i].process (t, g, params[i], source, out);
+    }
 }
 
 } // namespace ephemeris
