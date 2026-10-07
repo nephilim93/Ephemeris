@@ -1,87 +1,107 @@
 #include "PluginProcessor.h"
+#include <cmath>
 
 EphemerisProcessor::EphemerisProcessor()
-    : AudioProcessor (BusesProperties()) // MIDI effect: no audio buses needed
+    : AudioProcessor (BusesProperties())
 {
 }
 
-void EphemerisProcessor::prepareToPlay (double sampleRate, int /*samplesPerBlock*/)
+void EphemerisProcessor::prepareToPlay (double sampleRate, int)
 {
     sr = sampleRate;
-    samplesUntilNextNote = 0;                       // fire immediately on play
-    noteLengthSamples = (int) (0.15 * sr);          // 150 ms notes
+    noteLengthSamples   = (int) (0.15 * sr);
     samplesUntilNoteOff = -1;
-    currentNote = -1;
+    currentNote         = -1;
+    lastGridIndex       = -1;
 }
 
 void EphemerisProcessor::processBlock (juce::AudioBuffer<float>& buffer,
                                        juce::MidiBuffer& midi)
 {
-    buffer.clear(); // MIDI effect: no audio
+    buffer.clear();
 
-    // Only generate while the host transport is playing.
-    bool hostPlaying = false;
+    const int numSamples = buffer.getNumSamples() > 0 ? buffer.getNumSamples() : 512;
+
+    // ---- 1. Ask the host where we are in musical time ------------------
+    bool   playing = false;
+    double bpm     = 120.0;
+    double ppq     = 0.0;
+
     if (auto* ph = getPlayHead())
-        if (auto pos = ph->getPosition())
-            hostPlaying = pos->getIsPlaying();
-
-    const int numSamples = buffer.getNumSamples() > 0 ? buffer.getNumSamples()
-                                                      : 512; // some MIDI FX hosts pass 0-sample buffers
-
-    if (! hostPlaying)
     {
-        // Make sure we never leave a note hanging when transport stops.
+        if (auto pos = ph->getPosition())
+        {
+            playing = pos->getIsPlaying();
+            if (auto b = pos->getBpm())         bpm = *b;
+            if (auto p = pos->getPpqPosition()) ppq = *p;
+        }
+    }
+
+    if (! playing)
+    {
         if (currentNote >= 0)
         {
             midi.addEvent (juce::MidiMessage::noteOff (1, currentNote), 0);
             currentNote = -1;
             samplesUntilNoteOff = -1;
         }
-        return; // incoming MIDI still passes through untouched
+        lastGridIndex = -1;   // re-arm so restart lands cleanly on the grid
+        return;
     }
 
-    // Heartbeat: one random pentatonic note every 500 ms.
-    const int interval = (int) (0.5 * sr);
+    // ---- 2. Musical grid: eighth notes ---------------------------------
+    const double gridPpq           = 0.5;                 // eighth note
+    const double samplesPerQuarter = sr * 60.0 / bpm;
+    const double ppqPerSample      = 1.0 / samplesPerQuarter;
+    const double blockEndPpq       = ppq + numSamples * ppqPerSample;
 
-    for (int i = 0; i < numSamples; ++i)
+    long gridIndex = (long) std::ceil (ppq / gridPpq - 1.0e-9);
+
+    // ---- 3. Emit every grid point inside this buffer -------------------
+    for (; gridIndex * gridPpq < blockEndPpq; ++gridIndex)
     {
-        if (samplesUntilNextNote <= 0)
-        {
-            static const int pentatonic[] = { 60, 62, 64, 67, 69, 72 };
-            const int note = pentatonic[(int) (juce::Random::getSystemRandom()
-                                                   .nextInt (6))];
+        if (gridIndex == lastGridIndex)
+            continue;
 
+        const double eventPpq = gridIndex * gridPpq;
+        int sampleOffset      = (int) std::round ((eventPpq - ppq) * samplesPerQuarter);
+        sampleOffset          = juce::jlimit (0, numSamples - 1, sampleOffset);
+
+        static const int pentatonic[] = { 60, 62, 64, 67, 69, 72 };
+        const int note = pentatonic[juce::Random::getSystemRandom().nextInt (6)];
+
+        if (currentNote >= 0)
+            midi.addEvent (juce::MidiMessage::noteOff (1, currentNote), sampleOffset);
+
+        midi.addEvent (juce::MidiMessage::noteOn (1, note, (juce::uint8) 96), sampleOffset);
+        currentNote         = note;
+        samplesUntilNoteOff = noteLengthSamples;
+        lastGridIndex       = gridIndex;
+    }
+
+    // ---- 4. Pending note-off ------------------------------------------
+    if (samplesUntilNoteOff >= 0)
+    {
+        if (samplesUntilNoteOff < numSamples)
+        {
             if (currentNote >= 0)
-                midi.addEvent (juce::MidiMessage::noteOff (1, currentNote), i);
-
-            midi.addEvent (juce::MidiMessage::noteOn (1, note, (juce::uint8) 96), i);
-            currentNote = note;
-            samplesUntilNoteOff = noteLengthSamples;
-            samplesUntilNextNote = interval;
+            {
+                midi.addEvent (juce::MidiMessage::noteOff (1, currentNote),
+                               samplesUntilNoteOff);
+                currentNote = -1;
+            }
+            samplesUntilNoteOff = -1;
         }
-
-        if (samplesUntilNoteOff == 0 && currentNote >= 0)
+        else
         {
-            midi.addEvent (juce::MidiMessage::noteOff (1, currentNote), i);
-            currentNote = -1;
+            samplesUntilNoteOff -= numSamples;
         }
-
-        --samplesUntilNextNote;
-        if (samplesUntilNoteOff >= 0)
-            --samplesUntilNoteOff;
     }
 }
 
-void EphemerisProcessor::getStateInformation (juce::MemoryBlock& /*destData*/)
-{
-    // No parameters yet — Session 4 adds APVTS state here.
-}
+void EphemerisProcessor::getStateInformation (juce::MemoryBlock&) {}
+void EphemerisProcessor::setStateInformation (const void*, int) {}
 
-void EphemerisProcessor::setStateInformation (const void*, int)
-{
-}
-
-// JUCE entry point
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new EphemerisProcessor();
