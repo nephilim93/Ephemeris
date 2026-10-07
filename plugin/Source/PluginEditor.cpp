@@ -15,7 +15,7 @@ namespace
     };
 
     constexpr int kWidth  = 1000;
-    constexpr int kHeight = 748;
+    constexpr int kHeight = 700;
 }
 
 EphemerisEditor::EphemerisEditor (EphemerisProcessor& p)
@@ -44,6 +44,16 @@ EphemerisEditor::EphemerisEditor (EphemerisProcessor& p)
                                                c.onButton);
 
         setupCombo (c.division, pre + "division", "DIV");
+        setupCombo (c.chord,     pre + "chord",     "CHORD");
+        setupCombo (c.inversion, pre + "inversion", "INV");
+
+        c.seventhButton.setButtonText ("7th");
+        c.seventhButton.setColour (juce::ToggleButton::textColourId, kText);
+        c.seventhButton.setColour (juce::ToggleButton::tickColourId, c.accent);
+        addAndMakeVisible (c.seventhButton);
+        c.seventhAtt = std::make_unique<ButtonAtt> (proc.apvts, pre + "seventh",
+                                                    c.seventhButton);
+
         setupKnob  (c.density,   pre + "density",   "DENSITY",  c.accent);
         setupKnob  (c.gate,      pre + "gate",      "GATE",     c.accent);
         setupKnob  (c.range,     pre + "range",     "RANGE",    c.accent);
@@ -140,7 +150,7 @@ void EphemerisEditor::paint (juce::Graphics& g)
         g.drawRoundedRectangle (r, 10.0f, 1.2f);
 
         // Relationship section divider
-        const float divY = r.getY() + 424.0f;
+        const float divY = r.getY() + 382.0f;
         g.setColour (kAccents[i].withAlpha (0.2f));
         g.drawLine (r.getX() + 12, divY, r.getRight() - 12, divY, 1.0f);
     }
@@ -148,65 +158,76 @@ void EphemerisEditor::paint (juce::Graphics& g)
 
 void EphemerisEditor::layoutColumn (AgentColumn& c, juce::Rectangle<int> area)
 {
-    area = area.reduced (12, 10);
+    area = area.reduced (10, 8);
 
-    c.onButton.setBounds (area.removeFromTop (26));
-    area.removeFromTop (4);
+    c.onButton.setBounds (area.removeFromTop (24));
+    area.removeFromTop (2);
 
-    // Division combo
+    // Row: DIV | CHORD | INV  (three combos)
     {
-        auto row = area.removeFromTop (40);
-        c.division.label.setBounds (row.removeFromTop (14));
-        c.division.box.setBounds (row.reduced (24, 2));
+        auto row = area.removeFromTop (36);
+        const int w = row.getWidth() / 3;
+        auto a = row.removeFromLeft (w);
+        auto b = row.removeFromLeft (w);
+        c.division.label.setBounds  (a.removeFromTop (12));
+        c.division.box.setBounds    (a.reduced (3, 1));
+        c.chord.label.setBounds     (b.removeFromTop (12));
+        c.chord.box.setBounds       (b.reduced (3, 1));
+        c.inversion.label.setBounds (row.removeFromTop (12));
+        c.inversion.box.setBounds   (row.reduced (3, 1));
     }
-    area.removeFromTop (6);
+    area.removeFromTop (2);
 
-    // Knob grid 3 x 2
-    auto knobRow = [&area] (int h) { return area.removeFromTop (h); };
+    // Row: 7th toggle, right-aligned under INV
+    {
+        auto row = area.removeFromTop (20);
+        c.seventhButton.setBounds (row.removeFromRight (row.getWidth() / 3).reduced (3, 0));
+    }
+    area.removeFromTop (2);
+
+    // Knob grid 3 x 2, then POLY centred
     Knob* grid[2][3] = { { &c.density, &c.gate,     &c.range },
                          { &c.octave,  &c.velocity, &c.velRandom } };
 
     for (int rIdx = 0; rIdx < 2; ++rIdx)
     {
-        auto row = knobRow (110);
+        auto row = area.removeFromTop (92);
         const int w = row.getWidth() / 3;
         for (int k = 0; k < 3; ++k)
         {
             auto cell = row.removeFromLeft (w);
-            grid[rIdx][k]->label.setBounds (cell.removeFromTop (13));
+            grid[rIdx][k]->label.setBounds (cell.removeFromTop (12));
             grid[rIdx][k]->slider.setBounds (cell.reduced (2));
         }
     }
-
-    // Third row: POLY, centered
     {
-        auto row = knobRow (108);
+        auto row = area.removeFromTop (90);
         const int w = row.getWidth() / 3;
         auto cell = row.withSizeKeepingCentre (w, row.getHeight());
-        c.poly.label.setBounds (cell.removeFromTop (13));
+        c.poly.label.setBounds (cell.removeFromTop (12));
         c.poly.slider.setBounds (cell.reduced (2));
     }
 
-    area.removeFromTop (14);   // divider space
+    area.removeFromTop (12);   // divider
 
-    // Relationship: two combos, then two knobs
+    // Relationship: LISTENS TO | MODE, then INTENSITY | OFFSET
     {
-        auto row = area.removeFromTop (40);
+        auto row = area.removeFromTop (36);
         const int half = row.getWidth() / 2;
         auto l = row.removeFromLeft (half);
-        c.source.label.setBounds (l.removeFromTop (14));
-        c.source.box.setBounds (l.reduced (8, 2));
-        c.mode.label.setBounds (row.removeFromTop (14));
-        c.mode.box.setBounds (row.reduced (8, 2));
+        c.source.label.setBounds (l.removeFromTop (12));
+        c.source.box.setBounds   (l.reduced (6, 1));
+        c.mode.label.setBounds   (row.removeFromTop (12));
+        c.mode.box.setBounds     (row.reduced (6, 1));
     }
-    area.removeFromTop (4);
+    area.removeFromTop (2);
     {
-        auto row = area.removeFromTop (110);
+        auto row = area.removeFromTop (92);
         const int half = row.getWidth() / 2;
         auto l = row.removeFromLeft (half);
-        c.intensity.label.setBounds (l.removeFromTop (13));
+        c.intensity.label.setBounds (l.removeFromTop (12));
         c.intensity.slider.setBounds (l.reduced (6));
-        c.offset.label.setBounds (row.removeFromTop (13));
+        c.offset.label.setBounds (row.removeFromTop (12));
         c.offset.slider.setBounds (row.reduced (6));
     }
 }

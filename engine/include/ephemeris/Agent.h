@@ -5,12 +5,13 @@
 #include "ephemeris/Scale.h"
 
 // ---------------------------------------------------------------------------
-// EPHEMERIS engine — four agents, routable relationships, polyphony.
+// EPHEMERIS engine — agents with chord identity.
 //
-// Polyphony: each triggered note has a 'polyphony' chance of carrying a
-// companion note at a consonant interval (a 3rd or a 5th in scale degrees,
-// chosen per event). Agents can therefore speak in dyads — instant
-// counterpoint thickening without a second agent.
+// An agent may hold a CHORD: a scale degree (0..6) whose diatonic triad
+// (or 7th) becomes the agent's entire pitch material. Range spreads the
+// chord tones over octaves; Inversion rotates the lowest tone upward;
+// relationships still steer, but every target is snapped to a chord tone.
+// chordDegree = -1 means "Off": free scale degrees as before.
 // ---------------------------------------------------------------------------
 
 namespace ephemeris
@@ -65,13 +66,25 @@ struct AgentParams
     int    baseVelocity = 96;
     float  velRandom    = 0.2f;
     int    channel      = 1;
+    float  polyphony    = 0.0f;
 
-    float  polyphony    = 0.0f;    // 0..1 chance of a companion note (dyad)
+    // Chord identity
+    int    chordDegree  = -1;      // -1 Off, else scale degree 0..6
+    int    inversion    = 0;       // 0 root, 1 first, 2 second
+    bool   seventh      = false;   // 4-note chord
 
     RelMode relMode      = RelMode::Free;
     float   relIntensity = 0.6f;
     int     relOffset    = 2;
     int     relSource    = 0;
+};
+
+// A chord expressed in scale degrees, ready to spread across octaves.
+struct ChordTones
+{
+    std::array<int, 4> tones {};
+    int count = 0;
+    int scaleSize = 7;
 };
 
 class Agent
@@ -97,18 +110,23 @@ public:
         return degreeHistory[(size_t) idx];
     }
 
+    static ChordTones buildChord (const GlobalMusic& g, const AgentParams& p);
+
 private:
     static constexpr int historyCapacity = 16;
-    static constexpr int maxVoices       = 2;      // main + companion
+    static constexpr int maxVoices       = 2;
 
     uint64_t rngState = 1;
     uint32_t nextRandom();
     float    nextFloat01();
 
     int  chooseDegree (const GlobalMusic& g, const AgentParams& p,
-                       const Agent* source);
+                       const Agent* source, const ChordTones* chord);
+    int  companionDegree (int degree, const ChordTones* chord);
     void pushHistory (int degree);
     void releaseActive (EventList& out, uint8_t ch, int sampleOffset);
+
+    static int snapToChord (int degree, const ChordTones& chord);
 
     long lastGridIndex       = -1;
     int  samplesUntilNoteOff = -1;

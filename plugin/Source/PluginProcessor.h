@@ -65,6 +65,9 @@ private:
         std::atomic<float>* velocity     = nullptr;
         std::atomic<float>* velRandom    = nullptr;
         std::atomic<float>* poly         = nullptr;
+        std::atomic<float>* chord        = nullptr;
+        std::atomic<float>* inversion    = nullptr;
+        std::atomic<float>* seventh      = nullptr;
         std::atomic<float>* relSource    = nullptr;
         std::atomic<float>* relMode      = nullptr;
         std::atomic<float>* relIntensity = nullptr;

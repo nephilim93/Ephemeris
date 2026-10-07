@@ -51,14 +51,105 @@ void Agent::releaseActive (EventList& out, uint8_t ch, int sampleOffset)
     activeCount = 0;
 }
 
+// ---------------------------------------------------------------------------
+// Chord construction: stacked thirds in scale degrees, then inversion.
+// ---------------------------------------------------------------------------
+ChordTones Agent::buildChord (const GlobalMusic& g, const AgentParams& p)
+{
+    ChordTones c;
+    c.scaleSize = (int) Scale::get (g.scaleType).size;
+
+    const int d = p.chordDegree < 0 ? 0 : p.chordDegree % c.scaleSize;
+
+    c.count = p.seventh ? 4 : 3;
+    for (int i = 0; i < c.count; ++i)
+        c.tones[(size_t) i] = d + 2 * i;
+
+    // Inversion: lift the lowest 'inv' tones up an octave, keep ascending.
+    int inv = p.inversion;
+    if (inv < 0) inv = 0;
+    if (inv > c.count - 1) inv = c.count - 1;
+
+    for (int k = 0; k < inv; ++k)
+    {
+        const int lifted = c.tones[0] + c.scaleSize;
+        for (int i = 0; i < c.count - 1; ++i)
+            c.tones[(size_t) i] = c.tones[(size_t) i + 1];
+        c.tones[(size_t) c.count - 1] = lifted;
+    }
+
+    // Normalise so the lowest tone sits within the first octave window.
+    while (c.tones[0] >= c.scaleSize)
+        for (int i = 0; i < c.count; ++i)
+            c.tones[(size_t) i] -= c.scaleSize;
+
+    return c;
+}
+
+int Agent::snapToChord (int degree, const ChordTones& chord)
+{
+    // Nearest chord tone in any octave.
+    int best = degree, bestDist = 1 << 20;
+    const int size = chord.scaleSize;
+    const int octaveOf = degree >= 0 ? degree / size : (degree - size + 1) / size;
+
+    for (int oct = octaveOf - 1; oct <= octaveOf + 1; ++oct)
+        for (int i = 0; i < chord.count; ++i)
+        {
+            const int cand = chord.tones[(size_t) i] + oct * size;
+            int dist = cand - degree;
+            if (dist < 0) dist = -dist;
+            if (dist < bestDist || (dist == bestDist && cand > best))
+            {
+                bestDist = dist;
+                best = cand;
+            }
+        }
+    return best;
+}
+
+int Agent::companionDegree (int degree, const ChordTones* chord)
+{
+    if (chord == nullptr)
+        return degree + ((nextRandom() & 1u) ? 2 : 4);   // scale 3rd or 5th
+
+    // Next chord tone above 'degree' (wrapping into the next octave).
+    const int size = chord->scaleSize;
+    int best = degree + size;   // fallback: octave
+    for (int oct = 0; oct <= 1; ++oct)
+        for (int i = 0; i < chord->count; ++i)
+        {
+            const int cand = chord->tones[(size_t) i]
+                           + ((degree / size) + oct) * size;
+            if (cand > degree && cand < best)
+                best = cand;
+        }
+    return best;
+}
+
 int Agent::chooseDegree (const GlobalMusic& g, const AgentParams& p,
-                         const Agent* source)
+                         const Agent* source, const ChordTones* chord)
 {
     if (g.pinnedDegree >= 0)
-        return g.pinnedDegree;
+        return chord ? snapToChord (g.pinnedDegree, *chord) : g.pinnedDegree;
 
     const int span = p.degreeSpan > 0 ? p.degreeSpan : 1;
-    const int freeRoll = (int) (nextRandom() % (uint32_t) span);
+
+    // Free roll: within span, or across chord tones spread over octaves.
+    int freeRoll;
+    if (chord)
+    {
+        // Number of chord-tone slots that fit in 'span' scale degrees.
+        int slots = (span * chord->count) / chord->scaleSize;
+        if (slots < chord->count) slots = chord->count;
+        const int i = (int) (nextRandom() % (uint32_t) slots);
+        freeRoll = chord->tones[(size_t) (i % chord->count)]
+                 + (i / chord->count) * chord->scaleSize;
+    }
+    else
+    {
+        freeRoll = (int) (nextRandom() % (uint32_t) span);
+    }
 
     if (p.relMode == RelMode::Free || source == nullptr)
         return freeRoll;
@@ -97,7 +188,8 @@ int Agent::chooseDegree (const GlobalMusic& g, const AgentParams& p,
     const int hi = span + 6;
     if (target < lo) target = lo;
     if (target > hi) target = hi;
-    return target;
+
+    return chord ? snapToChord (target, *chord) : target;
 }
 
 void Agent::process (const Transport& t,
@@ -114,6 +206,15 @@ void Agent::process (const Transport& t,
         samplesUntilNoteOff = -1;
         lastGridIndex = -1;
         return;
+    }
+
+    // Chord material for this block (cheap: a few ints).
+    ChordTones chordStorage;
+    const ChordTones* chord = nullptr;
+    if (p.chordDegree >= 0)
+    {
+        chordStorage = buildChord (g, p);
+        chord = &chordStorage;
     }
 
     const double samplesPerQuarter = t.sampleRate * 60.0 / t.bpm;
@@ -140,7 +241,7 @@ void Agent::process (const Transport& t,
         if (offset < 0)                 offset = 0;
         if (offset > t.numSamples - 1)  offset = t.numSamples - 1;
 
-        const int degree = chooseDegree (g, p, source);
+        const int degree = chooseDegree (g, p, source, chord);
 
         const int baseMidi = 60 + p.octaveOffset * 12;
         const int note = Scale::degreeToMidi (g.scaleType, g.rootNote,
@@ -161,20 +262,15 @@ void Agent::process (const Transport& t,
         activeNotes[0] = note;
         activeCount    = 1;
 
-        // --- Polyphony: companion note at a consonant interval ----------
         if (p.polyphony > 0.0f && nextFloat01() < p.polyphony)
         {
-            // A 3rd or a 5th above, in scale degrees (2 or 4).
-            const int intervalDeg  = (nextRandom() & 1u) ? 2 : 4;
-            const int companion    = Scale::degreeToMidi (g.scaleType, g.rootNote,
-                                                          degree + intervalDeg,
-                                                          baseMidi);
+            const int compDeg   = companionDegree (degree, chord);
+            const int companion = Scale::degreeToMidi (g.scaleType, g.rootNote,
+                                                       compDeg, baseMidi);
             if (companion != note)
             {
-                // Companion slightly softer — reads as harmony, not unison blast.
                 int cvel = vel - 12;
                 if (cvel < 1) cvel = 1;
-
                 out.add ({ MidiEvent::Type::NoteOn, ch, (uint8_t) companion,
                            (uint8_t) cvel, offset });
                 activeNotes[1] = companion;

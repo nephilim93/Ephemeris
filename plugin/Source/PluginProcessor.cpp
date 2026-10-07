@@ -93,6 +93,24 @@ juce::AudioProcessorValueTreeState::ParameterLayout EphemerisProcessor::createLa
             0.0f,
             AudioParameterFloatAttributes().withLabel ("%")));
 
+        // Chord degree, ordered around the circle of fifths so adjacent
+        // choices are harmonically adjacent.
+        layout.add (std::make_unique<AudioParameterChoice> (
+            ParameterID { prefix + "chord", 1 },
+            display + " Chord",
+            StringArray { "Off", "I", "V", "II", "VI", "III", "VII", "IV" },
+            0));
+
+        layout.add (std::make_unique<AudioParameterChoice> (
+            ParameterID { prefix + "inversion", 1 },
+            display + " Inversion",
+            StringArray { "Root", "1st", "2nd" },
+            0));
+
+        layout.add (std::make_unique<AudioParameterBool> (
+            ParameterID { prefix + "seventh", 1 },
+            display + " 7th", false));
+
         layout.add (std::make_unique<AudioParameterChoice> (
             ParameterID { prefix + "relsource", 1 },
             display + " Source",
@@ -145,6 +163,9 @@ void EphemerisProcessor::bindAgent (AgentControls& c, const juce::String& prefix
     c.velocity     = apvts.getRawParameterValue (prefix + "velocity");
     c.velRandom    = apvts.getRawParameterValue (prefix + "velrandom");
     c.poly         = apvts.getRawParameterValue (prefix + "poly");
+    c.chord        = apvts.getRawParameterValue (prefix + "chord");
+    c.inversion    = apvts.getRawParameterValue (prefix + "inversion");
+    c.seventh      = apvts.getRawParameterValue (prefix + "seventh");
     c.relSource    = apvts.getRawParameterValue (prefix + "relsource");
     c.relMode      = apvts.getRawParameterValue (prefix + "relmode");
     c.relIntensity = apvts.getRawParameterValue (prefix + "relintensity");
@@ -166,6 +187,12 @@ void EphemerisProcessor::fillParams (ephemeris::AgentParams& p,
     p.velRandom    = c.velRandom->load() * 0.01f;
     p.polyphony    = c.poly->load() * 0.01f;
     p.channel      = channel;
+
+    // Choice order: Off, I, V, II, VI, III, VII, IV  ->  degree index
+    static const int chordDegreeMap[] = { -1, 0, 4, 1, 5, 2, 6, 3 };
+    p.chordDegree  = chordDegreeMap[juce::jlimit (0, 7, (int) c.chord->load())];
+    p.inversion    = juce::jlimit (0, 2, (int) c.inversion->load());
+    p.seventh      = c.seventh->load() >= 0.5f;
 
     p.relSource    = juce::jlimit (0, numAgents - 1, (int) c.relSource->load());
     p.relMode      = (ephemeris::RelMode) juce::jlimit (0, 3, (int) c.relMode->load());

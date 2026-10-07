@@ -44,6 +44,10 @@ private:
         std::unique_ptr<ButtonAtt> onAtt;
 
         Combo division;
+        Combo chord, inversion;
+        juce::ToggleButton seventhButton;
+        std::unique_ptr<ButtonAtt> seventhAtt;
+
         Knob  density, gate, range, octave, velocity, velRandom, poly;
 
         Combo source, mode;
