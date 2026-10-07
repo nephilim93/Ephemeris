@@ -1,10 +1,11 @@
 #pragma once
 
 #include <juce_audio_utils/juce_audio_utils.h>
-#include "ephemeris/PulseEngine.h"
+#include "ephemeris/Agent.h"
 
 // EPHEMERIS plugin — thin JUCE adapter.
-// Session 6 adds Range, Degree (pin), Velocity, and Vel Random parameters.
+// Session 7: two Agents (A on ch1, B on ch2) with independent personalities,
+// sharing Root/Scale. The generic editor groups params by their A_/B_ prefix.
 
 class EphemerisProcessor : public juce::AudioProcessor
 {
@@ -38,19 +39,35 @@ public:
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    static void addAgentParams (juce::AudioProcessorValueTreeState::ParameterLayout&,
+                                const juce::String& prefix,
+                                const juce::String& displayPrefix,
+                                int defaultDivision, float defaultDensity,
+                                int defaultOctave);
 
-    std::atomic<float>* pDivision  = nullptr;
-    std::atomic<float>* pDensity   = nullptr;
-    std::atomic<float>* pGate      = nullptr;
-    std::atomic<float>* pRoot      = nullptr;
-    std::atomic<float>* pScale     = nullptr;
-    std::atomic<float>* pRange     = nullptr;
-    std::atomic<float>* pDegree    = nullptr;
-    std::atomic<float>* pVelocity  = nullptr;
-    std::atomic<float>* pVelRandom = nullptr;
+    struct AgentControls
+    {
+        std::atomic<float>* enabled   = nullptr;
+        std::atomic<float>* division  = nullptr;
+        std::atomic<float>* density   = nullptr;
+        std::atomic<float>* gate      = nullptr;
+        std::atomic<float>* range     = nullptr;
+        std::atomic<float>* octave    = nullptr;
+        std::atomic<float>* velocity  = nullptr;
+        std::atomic<float>* velRandom = nullptr;
+    };
 
-    ephemeris::PulseEngine engine;
-    ephemeris::EventList   events;
+    void bindAgent (AgentControls& c, const juce::String& prefix);
+    void fillParams (ephemeris::AgentParams& p, const AgentControls& c, int channel);
+
+    std::atomic<float>* pRoot   = nullptr;
+    std::atomic<float>* pScale  = nullptr;
+    std::atomic<float>* pDegree = nullptr;
+
+    AgentControls agentA, agentB;
+
+    ephemeris::Ensemble  ensemble;
+    ephemeris::EventList events;
 
     double sr = 44100.0;
 

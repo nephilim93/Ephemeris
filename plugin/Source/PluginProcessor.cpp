@@ -1,30 +1,70 @@
 #include "PluginProcessor.h"
 
+// ---------------------------------------------------------------------------
+// Parameter layout
+// ---------------------------------------------------------------------------
+
+void EphemerisProcessor::addAgentParams (
+        juce::AudioProcessorValueTreeState::ParameterLayout& layout,
+        const juce::String& prefix, const juce::String& displayPrefix,
+        int defaultDivision, float defaultDensity, int defaultOctave)
+{
+    using namespace juce;
+
+    layout.add (std::make_unique<AudioParameterBool> (
+        ParameterID { prefix + "enabled", 1 },
+        displayPrefix + " On", true));
+
+    layout.add (std::make_unique<AudioParameterChoice> (
+        ParameterID { prefix + "division", 1 },
+        displayPrefix + " Division",
+        StringArray { "1/4", "1/8", "1/16", "1/8T", "1/16T" },
+        defaultDivision));
+
+    layout.add (std::make_unique<AudioParameterFloat> (
+        ParameterID { prefix + "density", 1 },
+        displayPrefix + " Density",
+        NormalisableRange<float> (0.0f, 100.0f, 1.0f),
+        defaultDensity,
+        AudioParameterFloatAttributes().withLabel ("%")));
+
+    layout.add (std::make_unique<AudioParameterFloat> (
+        ParameterID { prefix + "gate", 1 },
+        displayPrefix + " Gate",
+        NormalisableRange<float> (5.0f, 100.0f, 1.0f),
+        60.0f,
+        AudioParameterFloatAttributes().withLabel ("%")));
+
+    layout.add (std::make_unique<AudioParameterInt> (
+        ParameterID { prefix + "range", 1 },
+        displayPrefix + " Range",
+        1, 14, 8,
+        AudioParameterIntAttributes().withLabel ("degrees")));
+
+    layout.add (std::make_unique<AudioParameterInt> (
+        ParameterID { prefix + "octave", 1 },
+        displayPrefix + " Octave",
+        -2, 2, defaultOctave));
+
+    layout.add (std::make_unique<AudioParameterInt> (
+        ParameterID { prefix + "velocity", 1 },
+        displayPrefix + " Velocity",
+        1, 127, 96));
+
+    layout.add (std::make_unique<AudioParameterFloat> (
+        ParameterID { prefix + "velrandom", 1 },
+        displayPrefix + " Vel Random",
+        NormalisableRange<float> (0.0f, 100.0f, 1.0f),
+        20.0f,
+        AudioParameterFloatAttributes().withLabel ("%")));
+}
+
 juce::AudioProcessorValueTreeState::ParameterLayout EphemerisProcessor::createLayout()
 {
     using namespace juce;
     AudioProcessorValueTreeState::ParameterLayout layout;
 
-    layout.add (std::make_unique<AudioParameterChoice> (
-        ParameterID { "division", 1 },
-        "Division",
-        StringArray { "1/4", "1/8", "1/16", "1/8T", "1/16T" },
-        1));
-
-    layout.add (std::make_unique<AudioParameterFloat> (
-        ParameterID { "density", 1 },
-        "Density",
-        NormalisableRange<float> (0.0f, 100.0f, 1.0f),
-        70.0f,
-        AudioParameterFloatAttributes().withLabel ("%")));
-
-    layout.add (std::make_unique<AudioParameterFloat> (
-        ParameterID { "gate", 1 },
-        "Gate",
-        NormalisableRange<float> (5.0f, 100.0f, 1.0f),
-        60.0f,
-        AudioParameterFloatAttributes().withLabel ("%")));
-
+    // --- Global harmony --------------------------------------------------
     layout.add (std::make_unique<AudioParameterChoice> (
         ParameterID { "root", 1 },
         "Root",
@@ -39,56 +79,67 @@ juce::AudioProcessorValueTreeState::ParameterLayout EphemerisProcessor::createLa
                       "Pent Major", "Pent Minor", "Whole Tone" },
         4));
 
-    // --- Session 6 ------------------------------------------------------
-    layout.add (std::make_unique<AudioParameterInt> (
-        ParameterID { "range", 1 },
-        "Range",
-        1, 14, 8,
-        AudioParameterIntAttributes().withLabel ("degrees")));
-
-    // Degree pin: "Random" = normal generative behavior; a number pins
-    // every note to that scale degree (testing / drone aid).
     layout.add (std::make_unique<AudioParameterChoice> (
         ParameterID { "degree", 1 },
-        "Degree",
+        "Degree Pin",
         StringArray { "Random", "0", "1", "2", "3", "4", "5", "6",
                       "7", "8", "9", "10", "11", "12", "13" },
         0));
 
-    layout.add (std::make_unique<AudioParameterInt> (
-        ParameterID { "velocity", 1 },
-        "Velocity",
-        1, 127, 96));
-
-    layout.add (std::make_unique<AudioParameterFloat> (
-        ParameterID { "velrandom", 1 },
-        "Vel Random",
-        NormalisableRange<float> (0.0f, 100.0f, 1.0f),
-        20.0f,
-        AudioParameterFloatAttributes().withLabel ("%")));
+    // --- Agents: different default personalities -------------------------
+    // A: mid-range eighth-note voice. B: sparser, higher, sixteenths.
+    addAgentParams (layout, "A_", "A", 1, 70.0f, 0);
+    addAgentParams (layout, "B_", "B", 2, 35.0f, 1);
 
     return layout;
 }
+
+// ---------------------------------------------------------------------------
 
 EphemerisProcessor::EphemerisProcessor()
     : AudioProcessor (BusesProperties()),
       apvts (*this, nullptr, "PARAMS", createLayout())
 {
-    pDivision  = apvts.getRawParameterValue ("division");
-    pDensity   = apvts.getRawParameterValue ("density");
-    pGate      = apvts.getRawParameterValue ("gate");
-    pRoot      = apvts.getRawParameterValue ("root");
-    pScale     = apvts.getRawParameterValue ("scale");
-    pRange     = apvts.getRawParameterValue ("range");
-    pDegree    = apvts.getRawParameterValue ("degree");
-    pVelocity  = apvts.getRawParameterValue ("velocity");
-    pVelRandom = apvts.getRawParameterValue ("velrandom");
+    pRoot   = apvts.getRawParameterValue ("root");
+    pScale  = apvts.getRawParameterValue ("scale");
+    pDegree = apvts.getRawParameterValue ("degree");
+
+    bindAgent (agentA, "A_");
+    bindAgent (agentB, "B_");
+}
+
+void EphemerisProcessor::bindAgent (AgentControls& c, const juce::String& prefix)
+{
+    c.enabled   = apvts.getRawParameterValue (prefix + "enabled");
+    c.division  = apvts.getRawParameterValue (prefix + "division");
+    c.density   = apvts.getRawParameterValue (prefix + "density");
+    c.gate      = apvts.getRawParameterValue (prefix + "gate");
+    c.range     = apvts.getRawParameterValue (prefix + "range");
+    c.octave    = apvts.getRawParameterValue (prefix + "octave");
+    c.velocity  = apvts.getRawParameterValue (prefix + "velocity");
+    c.velRandom = apvts.getRawParameterValue (prefix + "velrandom");
+}
+
+void EphemerisProcessor::fillParams (ephemeris::AgentParams& p,
+                                     const AgentControls& c, int channel)
+{
+    static const double divisionPpq[] = { 1.0, 0.5, 0.25, 1.0 / 3.0, 1.0 / 6.0 };
+
+    p.enabled      = c.enabled->load() >= 0.5f;
+    p.gridPpq      = divisionPpq[juce::jlimit (0, 4, (int) c.division->load())];
+    p.density      = c.density->load() * 0.01f;
+    p.gate         = c.gate->load()    * 0.01f;
+    p.degreeSpan   = juce::jlimit (1, 14, (int) c.range->load());
+    p.octaveOffset = juce::jlimit (-2, 2, (int) c.octave->load());
+    p.baseVelocity = juce::jlimit (1, 127, (int) c.velocity->load());
+    p.velRandom    = c.velRandom->load() * 0.01f;
+    p.channel      = channel;
 }
 
 void EphemerisProcessor::prepareToPlay (double sampleRate, int)
 {
     sr = sampleRate;
-    engine.reset ((uint64_t) juce::Time::currentTimeMillis());
+    ensemble.reset ((uint64_t) juce::Time::currentTimeMillis());
 }
 
 void EphemerisProcessor::processBlock (juce::AudioBuffer<float>& buffer,
@@ -96,46 +147,42 @@ void EphemerisProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 {
     buffer.clear();
 
-    ephemeris::BlockContext ctx;
-    ctx.sampleRate = sr;
-    ctx.numSamples = buffer.getNumSamples() > 0 ? buffer.getNumSamples() : 512;
+    ephemeris::Transport t;
+    t.sampleRate = sr;
+    t.numSamples = buffer.getNumSamples() > 0 ? buffer.getNumSamples() : 512;
 
     if (auto* ph = getPlayHead())
     {
         if (auto pos = ph->getPosition())
         {
-            ctx.playing = pos->getIsPlaying();
-            if (auto b = pos->getBpm())         ctx.bpm         = *b;
-            if (auto p = pos->getPpqPosition()) ctx.ppqPosition = *p;
+            t.playing = pos->getIsPlaying();
+            if (auto b = pos->getBpm())         t.bpm         = *b;
+            if (auto p = pos->getPpqPosition()) t.ppqPosition = *p;
         }
     }
 
-    static const double divisionPpq[] = { 1.0, 0.5, 0.25, 1.0 / 3.0, 1.0 / 6.0 };
-    const int divIndex = juce::jlimit (0, 4, (int) pDivision->load());
-    ctx.gridPpq = divisionPpq[divIndex];
-    ctx.density = pDensity->load() * 0.01f;
-    ctx.gate    = pGate->load()    * 0.01f;
+    ephemeris::GlobalMusic g;
+    g.rootNote     = juce::jlimit (0, 11, (int) pRoot->load());
+    g.scaleType    = (ephemeris::Scale::Type)
+                         juce::jlimit (0, ephemeris::Scale::numTypes - 1,
+                                       (int) pScale->load());
+    g.pinnedDegree = ((int) pDegree->load()) - 1;
 
-    ctx.rootNote  = juce::jlimit (0, 11, (int) pRoot->load());
-    ctx.scaleType = (ephemeris::Scale::Type)
-                        juce::jlimit (0, ephemeris::Scale::numTypes - 1,
-                                      (int) pScale->load());
+    ephemeris::AgentParams params[2];
+    fillParams (params[0], agentA, 1);
+    fillParams (params[1], agentB, 2);
 
-    ctx.degreeSpan   = juce::jlimit (1, 14, (int) pRange->load());
-    ctx.pinnedDegree = ((int) pDegree->load()) - 1;   // choice 0 = Random = -1
-    ctx.baseVelocity = juce::jlimit (1, 127, (int) pVelocity->load());
-    ctx.velRandom    = pVelRandom->load() * 0.01f;
-
-    engine.process (ctx, events);
+    ensemble.process (t, g, params, 2, events);
 
     for (int i = 0; i < events.count; ++i)
     {
         const auto& e = events.events[(size_t) i];
         if (e.type == ephemeris::MidiEvent::Type::NoteOn)
-            midi.addEvent (juce::MidiMessage::noteOn  (1, e.note, e.velocity),
+            midi.addEvent (juce::MidiMessage::noteOn  (e.channel, e.note, e.velocity),
                            e.sampleOffset);
         else
-            midi.addEvent (juce::MidiMessage::noteOff (1, e.note), e.sampleOffset);
+            midi.addEvent (juce::MidiMessage::noteOff (e.channel, e.note),
+                           e.sampleOffset);
     }
 }
 
