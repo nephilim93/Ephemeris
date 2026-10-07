@@ -1,10 +1,11 @@
 #pragma once
 
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "ephemeris/PulseEngine.h"
 
-// EPHEMERIS — four-agent generative MIDI engine.
-// Session 4: host-automatable parameters via APVTS (Division, Density, Gate)
-// with state save/load.
+// EPHEMERIS plugin — thin JUCE adapter.
+// Role: translate host world (playhead, parameters, MidiBuffer) to and from
+// the portable engine. Musical intelligence lives in engine/, not here.
 
 class EphemerisProcessor : public juce::AudioProcessor
 {
@@ -34,24 +35,19 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    // Public so a future custom editor can attach knobs to it.
     juce::AudioProcessorValueTreeState apvts;
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
-    // Cached raw-value pointers (atomic floats owned by APVTS).
-    // Reading these on the audio thread is lock-free and allocation-free.
-    std::atomic<float>* pDivision = nullptr;   // choice index
-    std::atomic<float>* pDensity  = nullptr;   // 0..100 (%)
-    std::atomic<float>* pGate     = nullptr;   // 5..100 (% of division)
+    std::atomic<float>* pDivision = nullptr;
+    std::atomic<float>* pDensity  = nullptr;
+    std::atomic<float>* pGate     = nullptr;
+
+    ephemeris::PulseEngine engine;
+    ephemeris::EventList   events;   // reused every block; never allocated in process
 
     double sr = 44100.0;
-    int    samplesUntilNoteOff = -1;
-    int    currentNote = -1;
-    long   lastGridIndex = -1;
-
-    juce::Random rng;   // per-instance RNG; audio thread only
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EphemerisProcessor)
 };
