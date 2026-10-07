@@ -3,7 +3,8 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 
 // EPHEMERIS — four-agent generative MIDI engine.
-// Session 3: host-tempo-synced, position-locked eighth-note generator.
+// Session 4: host-automatable parameters via APVTS (Division, Density, Gate)
+// with state save/load.
 
 class EphemerisProcessor : public juce::AudioProcessor
 {
@@ -33,12 +34,24 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
+    // Public so a future custom editor can attach knobs to it.
+    juce::AudioProcessorValueTreeState apvts;
+
 private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+
+    // Cached raw-value pointers (atomic floats owned by APVTS).
+    // Reading these on the audio thread is lock-free and allocation-free.
+    std::atomic<float>* pDivision = nullptr;   // choice index
+    std::atomic<float>* pDensity  = nullptr;   // 0..100 (%)
+    std::atomic<float>* pGate     = nullptr;   // 5..100 (% of division)
+
     double sr = 44100.0;
-    int    noteLengthSamples = 0;
-    int    samplesUntilNoteOff = -1;   // -1 = no note pending off
+    int    samplesUntilNoteOff = -1;
     int    currentNote = -1;
-    long   lastGridIndex = -1;         // last musical grid step we fired
+    long   lastGridIndex = -1;
+
+    juce::Random rng;   // per-instance RNG; audio thread only
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EphemerisProcessor)
 };
