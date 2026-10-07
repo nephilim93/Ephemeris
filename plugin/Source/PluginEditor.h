@@ -57,7 +57,7 @@ private:
     MotivusView motivus;
 
     // global
-    Combo root, scale;
+    Combo root, scale, loop;
 
     // band: identity
     juce::ToggleButton onButton;
@@ -67,7 +67,7 @@ private:
     std::unique_ptr<ButtonAtt> seventhAtt;
 
     // band: nine encoders (two staggered baselines)
-    Knob density, gate, range, octave, velocity, velRandom, poly, overlap, lfoDepth;
+    Knob density, gate, range, octave, velocity, velRandom, poly, overlap, lfoDepth, vary;
     Combo lfoRate;
 
     // band: relationship

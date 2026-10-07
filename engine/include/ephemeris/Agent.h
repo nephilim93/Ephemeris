@@ -53,6 +53,10 @@ struct GlobalMusic
     Scale::Type scaleType    = Scale::Type::PentatonicMajor;
     int         rootNote     = 0;
     int         pinnedDegree = -1;   // engine-level debug hook; no longer in UI
+
+    // Loop: 0 = off, else length in bars (4/4). At each loop boundary every
+    // agent's dice are rewound to the loop start, so the phrase repeats.
+    int         loopBars     = 0;
 };
 
 enum class RelMode : uint8_t { Free = 0, Follow, Contrary, Shadow };
@@ -71,6 +75,8 @@ struct AgentParams
     float  polyphony    = 0.0f;
 
     float  overlap      = 0.0f;    // 0..1 : previous notes hold this fraction of a step
+
+    float  vary         = 0.0f;    // 0..1 : per-note chance to break the loop with a fresh roll
 
     float  lfoDepth     = 0.0f;    // 0..1 : velocity swing (+/- depth * 64)
     double lfoPeriodPpq = 4.0;     // LFO period in quarter notes (4 = one 4/4 bar)
@@ -121,6 +127,16 @@ public:
 
     static ChordTones buildChord (const GlobalMusic& g, const AgentParams& p);
 
+    // Loop memory: the dice and the melodic memory, nothing about timing.
+    struct Memory
+    {
+        uint64_t rngState = 0;
+        std::array<int, 16> degreeHistory {};
+        int historyWrite = 0, historySize = 0, lastPlayedDegree = 0;
+    };
+    Memory saveMemory() const;
+    void   restoreMemory (const Memory&);
+
 private:
     static constexpr int historyCapacity = 16;
     static constexpr int maxVoices       = 8;
@@ -137,6 +153,11 @@ private:
     uint64_t rngState = 1;
     uint32_t nextRandom();
     float    nextFloat01();
+
+    // Second stream for 'vary': never rewound, so surprises stay surprises
+    // and the main stream keeps its exact sequence.
+    uint64_t varyState = 0xD1B54A32D192ED03ull;
+    uint32_t nextVary();
 
     int  chooseDegree (const GlobalMusic& g, const AgentParams& p,
                        const Agent* source, const ChordTones* chord);
@@ -177,8 +198,22 @@ public:
 
     Agent& agent (int i) { return agents[(size_t) i]; }
 
+    // 0..1 progress through the current loop cycle (0 when loop is off).
+    float loopPhase() const { return phase; }
+
 private:
+    void processSpan (const Transport& t, const GlobalMusic& g,
+                      const AgentParams* params, int numAgents,
+                      EventList& out, int sampleShift);
+
     std::array<Agent, maxAgents> agents;
+
+    std::array<Agent::Memory, maxAgents> memories {};
+    bool  hasMemory   = false;
+    int   memoryBars  = 0;        // loop length the memory was taken for
+    long  cycleIndex  = -1;       // which loop cycle we are in
+    float phase       = 0.0f;
+    EventList scratch;
 };
 
 } // namespace ephemeris

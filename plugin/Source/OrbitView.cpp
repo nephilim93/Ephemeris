@@ -192,7 +192,7 @@ void OrbitView::timerCallback()
             dirty = true;
         }
     }
-    if (dirty || dragging >= 0) repaint();
+    if (dirty || dragging >= 0 || paramInt ("loop") > 0) repaint();
 }
 
 // ---------------------------------------------------------------------------
@@ -279,6 +279,21 @@ void OrbitView::paint (juce::Graphics& g)
         g.drawEllipse (c.x - r, c.y - r, r * 2, r * 2, 3.0f * s);
         g.setColour (brassEngr);
         g.drawEllipse (c.x - r * 0.82f, c.y - r * 0.82f, r * 1.64f, r * 1.64f, 1.0f);
+
+        // Loop progress: a brass arc sweeping around the sun once per cycle
+        if (paramInt ("loop") > 0)
+        {
+            const float ph = proc.loopPhase();
+            juce::Path arc;
+            const float ra = r * 1.18f;
+            arc.addCentredArc (c.x, c.y, ra, ra, 0.0f, 0.0f,
+                               ph * juce::MathConstants<float>::twoPi, true);
+            g.setColour (brass.withAlpha (0.75f));
+            g.strokePath (arc, juce::PathStrokeType (2.0f * s, juce::PathStrokeType::curved,
+                                                     juce::PathStrokeType::rounded));
+            g.setColour (brassEngr);
+            g.drawEllipse (c.x - ra, c.y - ra, ra * 2, ra * 2, 0.8f);
+        }
 
         const int root = paramInt ("root");
         for (int i = 0; i < 12; ++i)

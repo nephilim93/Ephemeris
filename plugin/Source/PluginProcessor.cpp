@@ -28,6 +28,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout EphemerisProcessor::createLa
         4));
 
 
+    layout.add (std::make_unique<AudioParameterChoice> (
+        ParameterID { "loop", 1 },
+        "Loop",
+        StringArray { "Off", "1 bar", "2 bars", "4 bars", "8 bars" },
+        0));
+
     for (const auto& d : kDefaults)
     {
         const String prefix  = d.prefix;
@@ -107,6 +113,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout EphemerisProcessor::createLa
             0.0f,
             AudioParameterFloatAttributes().withLabel ("%")));
 
+        layout.add (std::make_unique<AudioParameterFloat> (
+            ParameterID { prefix + "vary", 1 },
+            display + " Vary",
+            NormalisableRange<float> (0.0f, 100.0f, 1.0f),
+            0.0f,
+            AudioParameterFloatAttributes().withLabel ("%")));
+
         // Chord degree, ordered around the circle of fifths so adjacent
         // choices are harmonically adjacent.
         layout.add (std::make_unique<AudioParameterChoice> (
@@ -160,6 +173,7 @@ EphemerisProcessor::EphemerisProcessor()
 {
     pRoot   = apvts.getRawParameterValue ("root");
     pScale  = apvts.getRawParameterValue ("scale");
+    pLoop   = apvts.getRawParameterValue ("loop");
 
     for (int i = 0; i < numAgents; ++i)
         bindAgent (controls[i], kDefaults[i].prefix);
@@ -179,6 +193,7 @@ void EphemerisProcessor::bindAgent (AgentControls& c, const juce::String& prefix
     c.overlap      = apvts.getRawParameterValue (prefix + "overlap");
     c.lfoRate      = apvts.getRawParameterValue (prefix + "lforate");
     c.lfoDepth     = apvts.getRawParameterValue (prefix + "lfodepth");
+    c.vary         = apvts.getRawParameterValue (prefix + "vary");
     c.chord        = apvts.getRawParameterValue (prefix + "chord");
     c.inversion    = apvts.getRawParameterValue (prefix + "inversion");
     c.seventh      = apvts.getRawParameterValue (prefix + "seventh");
@@ -208,6 +223,7 @@ void EphemerisProcessor::fillParams (ephemeris::AgentParams& p,
     static const double lfoPeriods[] = { 2.0, 4.0, 8.0, 16.0, 32.0 };   // in quarter notes
     p.lfoPeriodPpq = lfoPeriods[juce::jlimit (0, 4, (int) c.lfoRate->load())];
     p.lfoDepth     = c.lfoDepth->load() * 0.01f;
+    p.vary         = c.vary->load() * 0.01f;
 
     // Choice order: Off, I, V, II, VI, III, VII, IV  ->  degree index
     static const int chordDegreeMap[] = { -1, 0, 4, 1, 5, 2, 6, 3 };
@@ -251,6 +267,8 @@ void EphemerisProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     g.scaleType    = (ephemeris::Scale::Type)
                          juce::jlimit (0, ephemeris::Scale::numTypes - 1,
                                        (int) pScale->load());
+    static const int loopBarsTable[] = { 0, 1, 2, 4, 8 };
+    g.loopBars     = loopBarsTable[juce::jlimit (0, 4, (int) pLoop->load())];
 
     ephemeris::AgentParams params[numAgents];
     for (int i = 0; i < numAgents; ++i)
@@ -260,6 +278,7 @@ void EphemerisProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
     for (int i = 0; i < numAgents; ++i)
         activity[(size_t) i].store (ensemble.agent (i).noteCount(), std::memory_order_relaxed);
+    loopPhaseValue.store (ensemble.loopPhase(), std::memory_order_relaxed);
 
     for (int i = 0; i < events.count; ++i)
     {

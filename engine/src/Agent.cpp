@@ -6,7 +6,8 @@ namespace ephemeris
 
 void Agent::reset (uint64_t seed)
 {
-    rngState = seed != 0 ? seed : 0x9E3779B97F4A7C15ull;
+    rngState  = seed != 0 ? seed : 0x9E3779B97F4A7C15ull;
+    varyState = rngState ^ 0xD1B54A32D192ED03ull;
     lastGridIndex    = -1;
     lastPlayedDegree = 0;
     historyWrite     = 0;
@@ -27,6 +28,34 @@ uint32_t Agent::nextRandom()
 float Agent::nextFloat01()
 {
     return (float) (nextRandom() >> 8) / (float) (1u << 24);
+}
+
+uint32_t Agent::nextVary()
+{
+    varyState ^= varyState >> 12;
+    varyState ^= varyState << 25;
+    varyState ^= varyState >> 27;
+    return (uint32_t) ((varyState * 0x2545F4914F6CDD1Dull) >> 32);
+}
+
+Agent::Memory Agent::saveMemory() const
+{
+    Memory m;
+    m.rngState         = rngState;
+    m.degreeHistory    = degreeHistory;
+    m.historyWrite     = historyWrite;
+    m.historySize      = historySize;
+    m.lastPlayedDegree = lastPlayedDegree;
+    return m;
+}
+
+void Agent::restoreMemory (const Memory& m)
+{
+    rngState         = m.rngState;
+    degreeHistory    = m.degreeHistory;
+    historyWrite     = m.historyWrite;
+    historySize      = m.historySize;
+    lastPlayedDegree = m.lastPlayedDegree;
 }
 
 void Agent::pushHistory (int degree)
@@ -289,7 +318,16 @@ void Agent::process (const Transport& t,
         if (offset < 0)                 offset = 0;
         if (offset > t.numSamples - 1)  offset = t.numSamples - 1;
 
-        const int degree = chooseDegree (g, p, source, chord);
+        int degree = chooseDegree (g, p, source, chord);
+
+        // Vary: break the remembered phrase for this one note, using the
+        // un-rewound stream so the main sequence stays intact.
+        if (p.vary > 0.0f && (float) (nextVary() >> 8) / (float) (1u << 24) < p.vary)
+        {
+            const int span = p.degreeSpan > 0 ? p.degreeSpan : 1;
+            int fresh = (int) (nextVary() % (uint32_t) span);
+            degree = chord ? snapToChord (fresh, *chord) : fresh;
+        }
 
         const int baseMidi = 60 + p.octaveOffset * 12;
         const int note = Scale::degreeToMidi (g.scaleType, g.rootNote,
@@ -345,6 +383,27 @@ void Ensemble::reset (uint64_t seed)
         agents[(size_t) i].reset (seed * 0x9E3779B97F4A7C15ull + (uint64_t) (i + 1));
 }
 
+void Ensemble::processSpan (const Transport& t, const GlobalMusic& g,
+                            const AgentParams* params, int numAgents,
+                            EventList& out, int sampleShift)
+{
+    scratch.clear();
+    for (int i = 0; i < numAgents; ++i)
+    {
+        const AgentParams& p = params[i];
+        const Agent* source = nullptr;
+        if (p.relSource >= 0 && p.relSource < numAgents && p.relSource != i)
+            source = &agents[(size_t) p.relSource];
+        agents[(size_t) i].process (t, g, p, source, scratch);
+    }
+    for (int k = 0; k < scratch.count; ++k)
+    {
+        MidiEvent e = scratch.events[(size_t) k];
+        e.sampleOffset += sampleShift;
+        out.add (e);
+    }
+}
+
 void Ensemble::process (const Transport& t,
                         const GlobalMusic& g,
                         const AgentParams* params,
@@ -352,19 +411,80 @@ void Ensemble::process (const Transport& t,
                         EventList& out)
 {
     out.clear();
-
     if (numAgents > maxAgents) numAgents = maxAgents;
 
-    for (int i = 0; i < numAgents; ++i)
+    // ---- Loop off (or transport stopped): forget the phrase --------------
+    if (g.loopBars <= 0 || ! t.playing)
     {
-        const AgentParams& p = params[i];
-
-        const Agent* source = nullptr;
-        if (p.relSource >= 0 && p.relSource < numAgents && p.relSource != i)
-            source = &agents[(size_t) p.relSource];
-
-        agents[(size_t) i].process (t, g, p, source, out);
+        hasMemory  = false;
+        memoryBars = 0;
+        cycleIndex = -1;
+        phase      = 0.0f;
+        processSpan (t, g, params, numAgents, out, 0);
+        return;
     }
+
+    if (memoryBars != g.loopBars)   // length changed: start a new phrase
+    {
+        hasMemory  = false;
+        memoryBars = g.loopBars;
+        cycleIndex = -1;
+    }
+
+    const double loopPpq          = 4.0 * (double) g.loopBars;
+    const double samplesPerQuarter = t.sampleRate * 60.0 / t.bpm;
+    const double blockEndPpq      = t.ppqPosition + t.numSamples / samplesPerQuarter;
+
+    const long cycleAtStart = (long) std::floor (t.ppqPosition / loopPpq + 1.0e-9);
+    const long cycleAtEnd   = (long) std::floor ((blockEndPpq - 1.0e-9) / loopPpq);
+
+    // Entering a cycle (first block ever, or after a jump): save or restore.
+    auto enterCycle = [&] (long cycle)
+    {
+        if (cycle == cycleIndex) return;
+        cycleIndex = cycle;
+        if (hasMemory)
+        {
+            for (int i = 0; i < numAgents; ++i)
+                agents[(size_t) i].restoreMemory (memories[(size_t) i]);
+        }
+        else
+        {
+            for (int i = 0; i < numAgents; ++i)
+                memories[(size_t) i] = agents[(size_t) i].saveMemory();
+            hasMemory = true;
+        }
+    };
+
+    enterCycle (cycleAtStart);
+
+    if (cycleAtEnd == cycleAtStart)
+    {
+        processSpan (t, g, params, numAgents, out, 0);
+    }
+    else
+    {
+        // Boundary inside this block: split so the rewind lands exactly on it.
+        const double boundaryPpq = (double) cycleAtEnd * loopPpq;
+        int split = (int) std::lround ((boundaryPpq - t.ppqPosition) * samplesPerQuarter);
+        if (split < 0) split = 0;
+        if (split > t.numSamples) split = t.numSamples;
+
+        Transport a = t; a.numSamples = split;
+        if (split > 0) processSpan (a, g, params, numAgents, out, 0);
+
+        enterCycle (cycleAtEnd);
+
+        Transport b = t;
+        b.numSamples  = t.numSamples - split;
+        b.ppqPosition = boundaryPpq;
+        if (b.numSamples > 0) processSpan (b, g, params, numAgents, out, split);
+    }
+
+    const double inCycle = blockEndPpq - (double) cycleIndex * loopPpq;
+    phase = (float) (inCycle / loopPpq);
+    if (phase < 0.0f) phase = 0.0f;
+    if (phase > 1.0f) phase = 1.0f;
 }
 
 } // namespace ephemeris

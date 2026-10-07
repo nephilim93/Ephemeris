@@ -4,7 +4,7 @@ using namespace ephemeris::ui;
 
 namespace
 {
-    constexpr int kWidth  = 1000;
+    constexpr int kWidth  = 1080;
     constexpr int kHeight = 740;
     constexpr int kBandH  = 200;
     const char* kPrefix[] = { "A_", "B_", "C_", "D_" };
@@ -23,8 +23,10 @@ EphemerisEditor::EphemerisEditor (EphemerisProcessor& p)
     // Global (the key) — attached once
     makeCombo (root,  "root");
     makeCombo (scale, "scale");
+    makeCombo (loop,  "loop");
     attachCombo (root,  "root");
     attachCombo (scale, "scale");
+    attachCombo (loop,  "loop");
 
     // Band widgets — created once, attached per focus
     addAndMakeVisible (onButton);
@@ -47,6 +49,7 @@ EphemerisEditor::EphemerisEditor (EphemerisProcessor& p)
     makeKnob (poly,      "poly");
     makeKnob (overlap,   "overlap");
     makeKnob (lfoDepth,  "vel lfo");
+    makeKnob (vary,      "vary");
     makeKnob (intensity, "intensity");
     makeKnob (offset,    "offset");
 
@@ -110,7 +113,7 @@ void EphemerisEditor::attachCombo (Combo& c, const juce::String& paramID)
 void EphemerisEditor::tintBand (juce::Colour accent)
 {
     Knob* knobs[] = { &density, &gate, &range, &octave, &velocity, &velRandom,
-                      &poly, &overlap, &lfoDepth, &intensity, &offset };
+                      &poly, &overlap, &lfoDepth, &vary, &intensity, &offset };
     for (auto* k : knobs)
         k->slider.setColour (juce::Slider::rotarySliderFillColourId, accent);
 
@@ -151,6 +154,7 @@ void EphemerisEditor::focusAgent (int agent)
     attachKnob (poly,      pre + "poly");
     attachKnob (overlap,   pre + "overlap");
     attachKnob (lfoDepth,  pre + "lfodepth");
+    attachKnob (vary,      pre + "vary");
     attachKnob (intensity, pre + "relintensity");
     attachKnob (offset,    pre + "reloffset");
 
@@ -210,11 +214,14 @@ void EphemerisEditor::resized()
 
     // The key: two small selectors under the hints, top-left
     {
-        auto k = juce::Rectangle<int> (44, 62, 260, 40);
-        auto a = k.removeFromLeft (120);
+        auto k = juce::Rectangle<int> (44, 62, 380, 40);
+        auto a = k.removeFromLeft (110);
         root.label.setBounds  (a.removeFromTop (12)); root.box.setBounds  (a.reduced (0, 2));
         k.removeFromLeft (10);
-        scale.label.setBounds (k.removeFromTop (12)); scale.box.setBounds (k.reduced (0, 2));
+        auto b = k.removeFromLeft (130);
+        scale.label.setBounds (b.removeFromTop (12)); scale.box.setBounds (b.reduced (0, 2));
+        k.removeFromLeft (10);
+        loop.label.setBounds  (k.removeFromTop (12)); loop.box.setBounds  (k.reduced (0, 2));
     }
 
     // Band
@@ -245,9 +252,9 @@ void EphemerisEditor::resized()
     band.removeFromLeft (16);
 
     // nine encoders, staggered baselines
-    Knob* knobs[] = { &density, &gate, &range, &octave, &velocity, &velRandom, &poly, &overlap, &lfoDepth };
-    auto enc = band.removeFromLeft (9 * 58);
-    for (int i = 0; i < 9; ++i)
+    Knob* knobs[] = { &density, &gate, &range, &octave, &velocity, &velRandom, &poly, &overlap, &lfoDepth, &vary };
+    auto enc = band.removeFromLeft (10 * 58);
+    for (int i = 0; i < 10; ++i)
     {
         auto cell = enc.removeFromLeft (58);
         cell.removeFromTop (i % 2 == 0 ? 0 : 26);

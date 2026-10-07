@@ -38,6 +38,8 @@ public:
     juce::AudioProcessorValueTreeState apvts;
 
     // UI telemetry: note-on counters per agent, published after each block.
+    float loopPhase() const { return loopPhaseValue.load (std::memory_order_relaxed); }
+
     uint32_t activityCount (int agent) const
         { return activity[(size_t) juce::jlimit (0, numAgents - 1, agent)].load (std::memory_order_relaxed); }
 
@@ -84,6 +86,7 @@ private:
         std::atomic<float>* overlap      = nullptr;
         std::atomic<float>* lfoRate      = nullptr;
         std::atomic<float>* lfoDepth     = nullptr;
+        std::atomic<float>* vary         = nullptr;
         std::atomic<float>* chord        = nullptr;
         std::atomic<float>* inversion    = nullptr;
         std::atomic<float>* seventh      = nullptr;
@@ -98,12 +101,14 @@ private:
 
     std::atomic<float>* pRoot   = nullptr;
     std::atomic<float>* pScale  = nullptr;
+    std::atomic<float>* pLoop   = nullptr;
 
     AgentControls controls[numAgents];
 
     ephemeris::Ensemble  ensemble;
     ephemeris::EventList events;
     std::array<std::atomic<uint32_t>, numAgents> activity {};
+    std::atomic<float> loopPhaseValue { 0.0f };
 
     juce::ValueTree motivusTree();
     juce::ValueTree slotTree (int slot, bool create);
