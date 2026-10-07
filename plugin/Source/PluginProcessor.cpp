@@ -1,10 +1,5 @@
 #include "PluginProcessor.h"
 
-// Personalities out of the box:
-//   A — leader: eighths, dense, mid.            (Free)
-//   B — harmony: sixteenths, sparser, +1 oct.   (Follow A)
-//   C — bass counterweight: quarters, -1 oct.   (Contrary A) [off by default]
-//   D — echo: eighths, +1 oct.                  (Shadow B)   [off by default]
 const EphemerisProcessor::AgentDefaults EphemerisProcessor::kDefaults[] =
 {
     { "A_", "A", true,  1, 70.0f,  0, 1, 0 },
@@ -91,6 +86,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout EphemerisProcessor::createLa
             20.0f,
             AudioParameterFloatAttributes().withLabel ("%")));
 
+        layout.add (std::make_unique<AudioParameterFloat> (
+            ParameterID { prefix + "poly", 1 },
+            display + " Poly",
+            NormalisableRange<float> (0.0f, 100.0f, 1.0f),
+            0.0f,
+            AudioParameterFloatAttributes().withLabel ("%")));
+
         layout.add (std::make_unique<AudioParameterChoice> (
             ParameterID { prefix + "relsource", 1 },
             display + " Source",
@@ -142,6 +144,7 @@ void EphemerisProcessor::bindAgent (AgentControls& c, const juce::String& prefix
     c.octave       = apvts.getRawParameterValue (prefix + "octave");
     c.velocity     = apvts.getRawParameterValue (prefix + "velocity");
     c.velRandom    = apvts.getRawParameterValue (prefix + "velrandom");
+    c.poly         = apvts.getRawParameterValue (prefix + "poly");
     c.relSource    = apvts.getRawParameterValue (prefix + "relsource");
     c.relMode      = apvts.getRawParameterValue (prefix + "relmode");
     c.relIntensity = apvts.getRawParameterValue (prefix + "relintensity");
@@ -161,6 +164,7 @@ void EphemerisProcessor::fillParams (ephemeris::AgentParams& p,
     p.octaveOffset = juce::jlimit (-2, 2, (int) c.octave->load());
     p.baseVelocity = juce::jlimit (1, 127, (int) c.velocity->load());
     p.velRandom    = c.velRandom->load() * 0.01f;
+    p.polyphony    = c.poly->load() * 0.01f;
     p.channel      = channel;
 
     p.relSource    = juce::jlimit (0, numAgents - 1, (int) c.relSource->load());
@@ -203,7 +207,7 @@ void EphemerisProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
     ephemeris::AgentParams params[numAgents];
     for (int i = 0; i < numAgents; ++i)
-        fillParams (params[i], controls[i], i + 1);   // channels 1..4
+        fillParams (params[i], controls[i], i + 1);
 
     ensemble.process (t, g, params, numAgents, events);
 

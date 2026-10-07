@@ -3,9 +3,8 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "ephemeris/Agent.h"
 
-// EPHEMERIS plugin — thin JUCE adapter.
-// Session 9: four agents (A..D on MIDI ch 1..4), each with a routable
-// relationship (Source + Mode + Intensity + Offset).
+// EPHEMERIS plugin — four agents (ch 1..4), routable relationships,
+// per-agent polyphony, custom editor (PluginEditor.h/.cpp).
 
 class EphemerisProcessor : public juce::AudioProcessor
 {
@@ -24,8 +23,7 @@ public:
     bool isMidiEffect() const override { return true; }
     double getTailLengthSeconds() const override { return 0.0; }
 
-    juce::AudioProcessorEditor* createEditor() override
-        { return new juce::GenericAudioProcessorEditor (*this); }
+    juce::AudioProcessorEditor* createEditor() override;   // in PluginEditor.cpp
     bool hasEditor() const override { return true; }
 
     int getNumPrograms() override { return 1; }
@@ -48,8 +46,8 @@ private:
         int   division;
         float density;
         int   octave;
-        int   relSource;      // 0..3
-        int   relMode;        // 0 Free, 1 Follow, 2 Contrary, 3 Shadow
+        int   relSource;
+        int   relMode;
     };
 
     static const AgentDefaults kDefaults[numAgents];
@@ -66,6 +64,7 @@ private:
         std::atomic<float>* octave       = nullptr;
         std::atomic<float>* velocity     = nullptr;
         std::atomic<float>* velRandom    = nullptr;
+        std::atomic<float>* poly         = nullptr;
         std::atomic<float>* relSource    = nullptr;
         std::atomic<float>* relMode      = nullptr;
         std::atomic<float>* relIntensity = nullptr;

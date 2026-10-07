@@ -5,16 +5,12 @@
 #include "ephemeris/Scale.h"
 
 // ---------------------------------------------------------------------------
-// EPHEMERIS engine — Session 9: four agents, routable relationships.
+// EPHEMERIS engine — four agents, routable relationships, polyphony.
 //
-// Every agent now carries its own Relationship (mode/intensity/offset) AND
-// a source selection: which agent it listens to. Topologies emerge from
-// routing: chains (A>B>C>D), hubs (all follow A), or conversing pairs.
-//
-// Processing order note: agents run in index order each block. If agent i
-// listens to a source with index > i, it hears that source's *previous
-// block* state — a one-block delay, musically negligible and deliberately
-// tolerated to keep processing single-pass and allocation-free.
+// Polyphony: each triggered note has a 'polyphony' chance of carrying a
+// companion note at a consonant interval (a 3rd or a 5th in scale degrees,
+// chosen per event). Agents can therefore speak in dyads — instant
+// counterpoint thickening without a second agent.
 // ---------------------------------------------------------------------------
 
 namespace ephemeris
@@ -70,12 +66,12 @@ struct AgentParams
     float  velRandom    = 0.2f;
     int    channel      = 1;
 
-    // Relationship — now per-agent with routable source.
+    float  polyphony    = 0.0f;    // 0..1 chance of a companion note (dyad)
+
     RelMode relMode      = RelMode::Free;
     float   relIntensity = 0.6f;
-    int     relOffset    = 2;      // Follow: degree offset. Shadow: delay (|v|, min 1)
-    int     relSource    = 0;      // index of the agent listened to (0..3).
-                                   // Listening to yourself = Free.
+    int     relOffset    = 2;
+    int     relSource    = 0;
 };
 
 class Agent
@@ -103,6 +99,7 @@ public:
 
 private:
     static constexpr int historyCapacity = 16;
+    static constexpr int maxVoices       = 2;      // main + companion
 
     uint64_t rngState = 1;
     uint32_t nextRandom();
@@ -111,11 +108,15 @@ private:
     int  chooseDegree (const GlobalMusic& g, const AgentParams& p,
                        const Agent* source);
     void pushHistory (int degree);
+    void releaseActive (EventList& out, uint8_t ch, int sampleOffset);
 
     long lastGridIndex       = -1;
-    int  currentNote         = -1;
     int  samplesUntilNoteOff = -1;
-    int  lastPlayedDegree    = 0;
+
+    std::array<int, maxVoices> activeNotes { -1, -1 };
+    int activeCount = 0;
+
+    int lastPlayedDegree = 0;
 
     std::array<int, historyCapacity> degreeHistory {};
     int historyWrite = 0;
@@ -129,7 +130,6 @@ public:
 
     void reset (uint64_t seed);
 
-    // Source routing comes from each agent's params.relSource.
     void process (const Transport& t,
                   const GlobalMusic& g,
                   const AgentParams* params,

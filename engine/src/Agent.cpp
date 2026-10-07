@@ -8,8 +8,9 @@ void Agent::reset (uint64_t seed)
 {
     rngState = seed != 0 ? seed : 0x9E3779B97F4A7C15ull;
     lastGridIndex       = -1;
-    currentNote         = -1;
     samplesUntilNoteOff = -1;
+    activeNotes         = { -1, -1 };
+    activeCount         = 0;
     lastPlayedDegree    = 0;
     historyWrite        = 0;
     historySize         = 0;
@@ -34,6 +35,20 @@ void Agent::pushHistory (int degree)
     degreeHistory[(size_t) historyWrite] = degree;
     historyWrite = (historyWrite + 1) % historyCapacity;
     if (historySize < historyCapacity) ++historySize;
+}
+
+void Agent::releaseActive (EventList& out, uint8_t ch, int sampleOffset)
+{
+    for (int v = 0; v < maxVoices; ++v)
+    {
+        if (activeNotes[(size_t) v] >= 0)
+        {
+            out.add ({ MidiEvent::Type::NoteOff, ch,
+                       (uint8_t) activeNotes[(size_t) v], 0, sampleOffset });
+            activeNotes[(size_t) v] = -1;
+        }
+    }
+    activeCount = 0;
 }
 
 int Agent::chooseDegree (const GlobalMusic& g, const AgentParams& p,
@@ -95,12 +110,8 @@ void Agent::process (const Transport& t,
 
     if (! t.playing || ! p.enabled)
     {
-        if (currentNote >= 0)
-        {
-            out.add ({ MidiEvent::Type::NoteOff, ch, (uint8_t) currentNote, 0, 0 });
-            currentNote = -1;
-            samplesUntilNoteOff = -1;
-        }
+        releaseActive (out, ch, 0);
+        samplesUntilNoteOff = -1;
         lastGridIndex = -1;
         return;
     }
@@ -144,11 +155,33 @@ void Agent::process (const Transport& t,
         if (vel < 1)   vel = 1;
         if (vel > 127) vel = 127;
 
-        if (currentNote >= 0)
-            out.add ({ MidiEvent::Type::NoteOff, ch, (uint8_t) currentNote, 0, offset });
+        releaseActive (out, ch, offset);
 
         out.add ({ MidiEvent::Type::NoteOn, ch, (uint8_t) note, (uint8_t) vel, offset });
-        currentNote         = note;
+        activeNotes[0] = note;
+        activeCount    = 1;
+
+        // --- Polyphony: companion note at a consonant interval ----------
+        if (p.polyphony > 0.0f && nextFloat01() < p.polyphony)
+        {
+            // A 3rd or a 5th above, in scale degrees (2 or 4).
+            const int intervalDeg  = (nextRandom() & 1u) ? 2 : 4;
+            const int companion    = Scale::degreeToMidi (g.scaleType, g.rootNote,
+                                                          degree + intervalDeg,
+                                                          baseMidi);
+            if (companion != note)
+            {
+                // Companion slightly softer — reads as harmony, not unison blast.
+                int cvel = vel - 12;
+                if (cvel < 1) cvel = 1;
+
+                out.add ({ MidiEvent::Type::NoteOn, ch, (uint8_t) companion,
+                           (uint8_t) cvel, offset });
+                activeNotes[1] = companion;
+                activeCount    = 2;
+            }
+        }
+
         samplesUntilNoteOff = gateSamples;
         lastPlayedDegree    = degree;
         pushHistory (degree);
@@ -158,12 +191,7 @@ void Agent::process (const Transport& t,
     {
         if (samplesUntilNoteOff < t.numSamples)
         {
-            if (currentNote >= 0)
-            {
-                out.add ({ MidiEvent::Type::NoteOff, ch, (uint8_t) currentNote, 0,
-                           samplesUntilNoteOff });
-                currentNote = -1;
-            }
+            releaseActive (out, ch, samplesUntilNoteOff);
             samplesUntilNoteOff = -1;
         }
         else
@@ -173,8 +201,6 @@ void Agent::process (const Transport& t,
     }
 }
 
-// ---------------------------------------------------------------------------
-// Ensemble — routable sources
 // ---------------------------------------------------------------------------
 
 void Ensemble::reset (uint64_t seed)
