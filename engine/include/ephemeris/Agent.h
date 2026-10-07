@@ -5,17 +5,16 @@
 #include "ephemeris/Scale.h"
 
 // ---------------------------------------------------------------------------
-// EPHEMERIS engine — Agents with Relationships (Session 8).
+// EPHEMERIS engine — Session 9: four agents, routable relationships.
 //
-// A Relationship shapes how an agent chooses degrees by listening to a
-// source agent:
-//   FREE     — independent (dice only)
-//   FOLLOW   — gravitate to source's last degree + offset (parallel motion)
-//   CONTRARY — mirror the source's degree around this agent's span center
-//   SHADOW   — replay the source's degree from |offset| notes ago (canon)
-// Intensity = probability per note of obeying vs. rolling free. This is the
-// humanity dial: 100% is a counterpoint machine, ~40% is a musician with
-// opinions.
+// Every agent now carries its own Relationship (mode/intensity/offset) AND
+// a source selection: which agent it listens to. Topologies emerge from
+// routing: chains (A>B>C>D), hubs (all follow A), or conversing pairs.
+//
+// Processing order note: agents run in index order each block. If agent i
+// listens to a source with index > i, it hears that source's *previous
+// block* state — a one-block delay, musically negligible and deliberately
+// tolerated to keep processing single-pass and allocation-free.
 // ---------------------------------------------------------------------------
 
 namespace ephemeris
@@ -71,11 +70,12 @@ struct AgentParams
     float  velRandom    = 0.2f;
     int    channel      = 1;
 
-    // --- Relationship (Session 8) ---
+    // Relationship — now per-agent with routable source.
     RelMode relMode      = RelMode::Free;
-    float   relIntensity = 0.6f;   // 0..1 probability of obeying
-    int     relOffset    = 2;      // Follow: degree offset (-7..7)
-                                   // Shadow: delay in notes (|offset|, min 1)
+    float   relIntensity = 0.6f;
+    int     relOffset    = 2;      // Follow: degree offset. Shadow: delay (|v|, min 1)
+    int     relSource    = 0;      // index of the agent listened to (0..3).
+                                   // Listening to yourself = Free.
 };
 
 class Agent
@@ -83,7 +83,6 @@ class Agent
 public:
     void reset (uint64_t seed);
 
-    // 'source' — the agent this one listens to (nullptr = nobody).
     void process (const Transport& t,
                   const GlobalMusic& g,
                   const AgentParams& p,
@@ -92,11 +91,11 @@ public:
 
     int lastDegree() const { return lastPlayedDegree; }
 
-    // Degree played 'stepsAgo' notes ago (1 = most recent). For SHADOW.
     int degreeAgo (int stepsAgo) const
     {
         if (stepsAgo < 1)            stepsAgo = 1;
         if (stepsAgo > historySize)  stepsAgo = historySize;
+        if (historySize == 0)        return 0;
         int idx = historyWrite - stepsAgo;
         if (idx < 0) idx += historyCapacity;
         return degreeHistory[(size_t) idx];
@@ -109,8 +108,8 @@ private:
     uint32_t nextRandom();
     float    nextFloat01();
 
-    int chooseDegree (const GlobalMusic& g, const AgentParams& p,
-                      const Agent* source);
+    int  chooseDegree (const GlobalMusic& g, const AgentParams& p,
+                       const Agent* source);
     void pushHistory (int degree);
 
     long lastGridIndex       = -1;
@@ -130,8 +129,7 @@ public:
 
     void reset (uint64_t seed);
 
-    // Agent 0 is the leader (no source); agent i listens to agent 0.
-    // (A source-routing matrix arrives with the Conductor.)
+    // Source routing comes from each agent's params.relSource.
     void process (const Transport& t,
                   const GlobalMusic& g,
                   const AgentParams* params,

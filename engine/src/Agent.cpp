@@ -36,9 +36,6 @@ void Agent::pushHistory (int degree)
     if (historySize < historyCapacity) ++historySize;
 }
 
-// ---------------------------------------------------------------------------
-// Degree choice — the relationship brain.
-// ---------------------------------------------------------------------------
 int Agent::chooseDegree (const GlobalMusic& g, const AgentParams& p,
                          const Agent* source)
 {
@@ -51,7 +48,6 @@ int Agent::chooseDegree (const GlobalMusic& g, const AgentParams& p,
     if (p.relMode == RelMode::Free || source == nullptr)
         return freeRoll;
 
-    // Obey the relationship this note? (the humanity dial)
     if (nextFloat01() >= p.relIntensity)
         return freeRoll;
 
@@ -65,8 +61,6 @@ int Agent::chooseDegree (const GlobalMusic& g, const AgentParams& p,
 
         case RelMode::Contrary:
         {
-            // Mirror the source's degree around this agent's span center:
-            // source goes up, we go down, and vice versa.
             const int center = span / 2;
             target = 2 * center - source->lastDegree();
             break;
@@ -76,7 +70,7 @@ int Agent::chooseDegree (const GlobalMusic& g, const AgentParams& p,
         {
             int delay = p.relOffset >= 0 ? p.relOffset : -p.relOffset;
             if (delay < 1) delay = 1;
-            target = source->degreeAgo (delay) + 0;   // canon at the unison
+            target = source->degreeAgo (delay);
             break;
         }
 
@@ -84,8 +78,6 @@ int Agent::chooseDegree (const GlobalMusic& g, const AgentParams& p,
             break;
     }
 
-    // Keep the result in a sane melodic window: allow reaching slightly
-    // beyond the span (relationships may point there) but never wild.
     const int lo = 0;
     const int hi = span + 6;
     if (target < lo) target = lo;
@@ -182,7 +174,7 @@ void Agent::process (const Transport& t,
 }
 
 // ---------------------------------------------------------------------------
-// Ensemble
+// Ensemble — routable sources
 // ---------------------------------------------------------------------------
 
 void Ensemble::reset (uint64_t seed)
@@ -203,8 +195,13 @@ void Ensemble::process (const Transport& t,
 
     for (int i = 0; i < numAgents; ++i)
     {
-        const Agent* source = (i == 0) ? nullptr : &agents[0];
-        agents[(size_t) i].process (t, g, params[i], source, out);
+        const AgentParams& p = params[i];
+
+        const Agent* source = nullptr;
+        if (p.relSource >= 0 && p.relSource < numAgents && p.relSource != i)
+            source = &agents[(size_t) p.relSource];
+
+        agents[(size_t) i].process (t, g, p, source, out);
     }
 }
 

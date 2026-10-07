@@ -4,11 +4,14 @@
 #include "ephemeris/Agent.h"
 
 // EPHEMERIS plugin — thin JUCE adapter.
-// Session 8: B gains a Relationship to A (mode, intensity, offset).
+// Session 9: four agents (A..D on MIDI ch 1..4), each with a routable
+// relationship (Source + Mode + Intensity + Offset).
 
 class EphemerisProcessor : public juce::AudioProcessor
 {
 public:
+    static constexpr int numAgents = 4;
+
     EphemerisProcessor();
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
@@ -37,23 +40,36 @@ public:
     juce::AudioProcessorValueTreeState apvts;
 
 private:
+    struct AgentDefaults
+    {
+        const char* prefix;
+        const char* display;
+        bool  enabled;
+        int   division;
+        float density;
+        int   octave;
+        int   relSource;      // 0..3
+        int   relMode;        // 0 Free, 1 Follow, 2 Contrary, 3 Shadow
+    };
+
+    static const AgentDefaults kDefaults[numAgents];
+
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
-    static void addAgentParams (juce::AudioProcessorValueTreeState::ParameterLayout&,
-                                const juce::String& prefix,
-                                const juce::String& displayPrefix,
-                                int defaultDivision, float defaultDensity,
-                                int defaultOctave);
 
     struct AgentControls
     {
-        std::atomic<float>* enabled   = nullptr;
-        std::atomic<float>* division  = nullptr;
-        std::atomic<float>* density   = nullptr;
-        std::atomic<float>* gate      = nullptr;
-        std::atomic<float>* range     = nullptr;
-        std::atomic<float>* octave    = nullptr;
-        std::atomic<float>* velocity  = nullptr;
-        std::atomic<float>* velRandom = nullptr;
+        std::atomic<float>* enabled      = nullptr;
+        std::atomic<float>* division     = nullptr;
+        std::atomic<float>* density      = nullptr;
+        std::atomic<float>* gate         = nullptr;
+        std::atomic<float>* range        = nullptr;
+        std::atomic<float>* octave       = nullptr;
+        std::atomic<float>* velocity     = nullptr;
+        std::atomic<float>* velRandom    = nullptr;
+        std::atomic<float>* relSource    = nullptr;
+        std::atomic<float>* relMode      = nullptr;
+        std::atomic<float>* relIntensity = nullptr;
+        std::atomic<float>* relOffset    = nullptr;
     };
 
     void bindAgent (AgentControls& c, const juce::String& prefix);
@@ -63,12 +79,7 @@ private:
     std::atomic<float>* pScale  = nullptr;
     std::atomic<float>* pDegree = nullptr;
 
-    // B's relationship to A
-    std::atomic<float>* pRelMode      = nullptr;
-    std::atomic<float>* pRelIntensity = nullptr;
-    std::atomic<float>* pRelOffset    = nullptr;
-
-    AgentControls agentA, agentB;
+    AgentControls controls[numAgents];
 
     ephemeris::Ensemble  ensemble;
     ephemeris::EventList events;
